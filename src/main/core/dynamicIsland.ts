@@ -12,13 +12,14 @@
  */
 
 import { app, BrowserWindow, screen, ipcMain, shell, Notification } from 'electron'
+import { spawn } from 'child_process'
 import { openInEcosystemExplorer } from './ecosystemExplorer'
 import path, { join } from 'path'
 import fs from 'fs'
 import { is } from '@electron-toolkit/utils'
 import { get, setAndSave } from './settingsManager'
 import { pauseJob, resumeJob, cancelJob } from './ffmpegRunner'
-import { getVideoEncoder } from './gpuDetector'
+import { getVideoEncoder, getFfmpegExePath } from './gpuDetector'
 
 export interface IslandState {
   active: boolean
@@ -33,6 +34,10 @@ export interface IslandState {
   eta: string
   thumbnailPath: string
   thumbnailDataUrl?: string
+  sourceVideoPath?: string
+  vidDuration?: number
+  introDuration?: number
+  liveFrameDataUrl?: string
   task: string
   outputFolder: string
   lastOutputPath?: string
@@ -62,6 +67,10 @@ const state: IslandState = {
   eta: '',
   thumbnailPath: '',
   thumbnailDataUrl: '',
+  sourceVideoPath: '',
+  vidDuration: 0,
+  introDuration: 0,
+  liveFrameDataUrl: '',
   task: 'Idle',
   outputFolder: '',
   lastOutputPath: '',
@@ -88,10 +97,19 @@ export function performIslandMemoryCleanup(): void {
   } catch {}
 }
 
-function getAppIconPath(): string {
-  const ico = path.join(app.getAppPath(), 'resources', 'icon.ico')
-  if (fs.existsSync(ico)) return ico
-  return path.join(app.getAppPath(), 'resources', 'icon.png')
+function getAppIconPath(): string | undefined {
+  const candidates = [
+    join(__dirname, '../../resources/icon.ico'),
+    join(__dirname, '../../resources/icon.png'),
+    path.join(process.resourcesPath || '', 'icon.ico'),
+    path.join(process.resourcesPath || '', 'icon.png'),
+    path.join(app.getAppPath(), 'resources', 'icon.ico'),
+    path.join(app.getAppPath(), 'resources', 'icon.png')
+  ]
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) return candidate
+  }
+  return undefined
 }
 
 /**
@@ -111,6 +129,93 @@ function calculateEta(percent: number, speedStr: string): string {
 }
 
 let gcInterval: NodeJS.Timeout | null = null
+let isIslandExpanded = false
+let livePreviewTimer: NodeJS.Timeout | null = null
+let isExtractingLiveFrame = false
+
+function stopLivePreviewLoop(): void {
+  if (livePreviewTimer) {
+    clearInterval(livePreviewTimer)
+    livePreviewTimer = null
+  }
+}
+
+function captureLivePreviewFrame(): void {
+  if (!isIslandExpanded || !state.active || state.done || state.isPaused || isExtractingLiveFrame) return
+  if (!state.sourceVideoPath || !state.vidDuration || state.vidDuration <= 0) return
+  if (!islandWindow || islandWindow.isDestroyed()) return
+
+  const introDur = state.introDuration || 0
+  const totalDur = state.vidDuration + introDur * 2
+  const elapsedInVideo = ((state.percent || 0) / 100) * totalDur - introDur
+  if (elapsedInVideo <= 0.15 || elapsedInVideo >= state.vidDuration - 0.2) {
+    // During intro/outro card phase, keep the title artwork
+    return
+  }
+
+  const seekSec = Math.max(0.2, Math.min(state.vidDuration - 0.3, elapsedInVideo))
+  isExtractingLiveFrame = true
+
+  try {
+    const ffmpegExe = getFfmpegExePath()
+    const proc = spawn(
+      ffmpegExe,
+      [
+        '-ss', seekSec.toFixed(2),
+        '-i', state.sourceVideoPath,
+        '-vframes', '1',
+        '-vf', 'scale=240:-1',
+        '-q:v', '6',
+        '-f', 'image2pipe',
+        '-vcodec', 'mjpeg',
+        'pipe:1'
+      ],
+      { windowsHide: true }
+    )
+
+    const chunks: Buffer[] = []
+    let finished = false
+    const killTimeout = setTimeout(() => {
+      if (!finished) {
+        try { proc.kill() } catch {}
+      }
+    }, 2000)
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      chunks.push(chunk)
+    })
+
+    proc.on('close', (code) => {
+      finished = true
+      clearTimeout(killTimeout)
+      isExtractingLiveFrame = false
+      if (code === 0 && chunks.length > 0 && isIslandExpanded && state.active && !state.done) {
+        const buf = Buffer.concat(chunks)
+        if (buf.length > 0) {
+          state.liveFrameDataUrl = `data:image/jpeg;base64,${buf.toString('base64')}`
+          if (islandWindow && !islandWindow.isDestroyed()) {
+            islandWindow.webContents.send('island:update', state)
+          }
+        }
+      }
+    })
+
+    proc.on('error', () => {
+      finished = true
+      clearTimeout(killTimeout)
+      isExtractingLiveFrame = false
+    })
+  } catch {
+    isExtractingLiveFrame = false
+  }
+}
+
+function startLivePreviewLoop(): void {
+  stopLivePreviewLoop()
+  captureLivePreviewFrame()
+  livePreviewTimer = setInterval(captureLivePreviewFrame, 1100)
+}
+
 function startSilentGcTimer(): void {
   if (gcInterval) clearInterval(gcInterval)
   gcInterval = setInterval(() => {
@@ -170,8 +275,7 @@ function createIslandWindow(): BrowserWindow {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
       contextIsolation: true,
-      nodeIntegration: false,
-      webSecurity: false
+      nodeIntegration: false
     }
   })
 
@@ -191,11 +295,15 @@ function createIslandWindow(): BrowserWindow {
     islandWindow.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'dynamic-island' })
   }
 
+  let moveSaveTimer: NodeJS.Timeout | null = null
   islandWindow.on('moved', () => {
     if (!islandWindow || islandWindow.isDestroyed()) return
     const [curX, curY] = islandWindow.getPosition()
-    setAndSave('island_pos_x', curX)
-    setAndSave('island_pos_y', curY)
+    if (moveSaveTimer) clearTimeout(moveSaveTimer)
+    moveSaveTimer = setTimeout(() => {
+      setAndSave('island_pos_x', curX)
+      setAndSave('island_pos_y', curY)
+    }, 300)
   })
 
   islandWindow.on('closed', () => {
@@ -237,34 +345,41 @@ export function updateIslandState(partial: Partial<IslandState>): void {
   // Handle completion actions
   if (partial.done) {
     state.active = false
+    state.liveFrameDataUrl = ''
+    stopLivePreviewLoop()
     handleQueueCompletion()
   }
 }
 
 function handleQueueCompletion(): void {
   // 1. Show Windows Native Action Center Toast Notification
-  if (Notification.isSupported()) {
-    const notif = new Notification({
-      title: '🎬 Title Adder Queue Complete!',
-      body: `Successfully processed ${state.totalVideos} videos (${state.videoName || 'Batch'}). Output ready.`,
-      icon: getAppIconPath(),
-      silent: false
-    })
+  if (Notification.isSupported() && state.success && state.totalVideos > 0) {
+    try {
+      const iconPath = getAppIconPath()
+      const notif = new Notification({
+        title: '🎬 Title Adder Queue Complete!',
+        body: `Successfully processed ${state.totalVideos} video${state.totalVideos === 1 ? '' : 's'} (${state.videoName || 'Batch'}). Output ready.`,
+        ...(iconPath ? { icon: iconPath } : {}),
+        silent: false
+      })
 
-    notif.on('click', () => {
-      if (state.outputFolder && fs.existsSync(state.outputFolder)) {
-        openInEcosystemExplorer(state.outputFolder)
-      } else {
-        const mainWin = mainWindowRef ? mainWindowRef() : null
-        if (mainWin && !mainWin.isDestroyed()) {
-          if (mainWin.isMinimized()) mainWin.restore()
-          mainWin.show()
-          mainWin.focus()
+      notif.on('click', () => {
+        if (state.outputFolder && fs.existsSync(state.outputFolder)) {
+          openInEcosystemExplorer(state.outputFolder)
+        } else {
+          const mainWin = mainWindowRef ? mainWindowRef() : null
+          if (mainWin && !mainWin.isDestroyed()) {
+            if (mainWin.isMinimized()) mainWin.restore()
+            mainWin.show()
+            mainWin.focus()
+          }
         }
-      }
-    })
+      })
 
-    notif.show()
+      notif.show()
+    } catch (err) {
+      console.warn('[DynamicIsland] Notification error:', err)
+    }
   }
 
   // 2. Display completion capsule briefly, then smoothly dissolve & remove island from screen and app
@@ -318,12 +433,37 @@ function registerIslandIPC(): void {
     }
   })
 
+  // Get Window Position (for smooth drag start)
+  ipcMain.handle('island:getPosition', () => {
+    if (!islandWindow || islandWindow.isDestroyed()) return [0, 0]
+    return islandWindow.getPosition()
+  })
+
+  // Move Window Position without disk write (60fps PIP dragging)
+  ipcMain.on('island:setPosition', (_e, x: number, y: number) => {
+    if (!islandWindow || islandWindow.isDestroyed()) return
+    islandWindow.setPosition(Math.round(x), Math.round(y), false)
+  })
+
   // Set Window Position (PIP dragging)
   ipcMain.handle('island:savePosition', (_e, x: number, y: number) => {
     setAndSave('island_pos_x', Math.round(x))
     setAndSave('island_pos_y', Math.round(y))
     if (islandWindow && !islandWindow.isDestroyed()) {
-      islandWindow.setPosition(Math.round(x), Math.round(y))
+      islandWindow.setPosition(Math.round(x), Math.round(y), false)
+    }
+  })
+
+  // Toggle live preview frame extraction when expanded card is open
+  ipcMain.on('island:setExpanded', (_e, expanded: boolean) => {
+    isIslandExpanded = Boolean(expanded)
+    if (isIslandExpanded && state.active && !state.done) {
+      startLivePreviewLoop()
+    } else {
+      stopLivePreviewLoop()
+      if (!isIslandExpanded && state.liveFrameDataUrl) {
+        state.liveFrameDataUrl = ''
+      }
     }
   })
 
@@ -474,6 +614,9 @@ export function onTitleAdderProgressBridge(evt: any, meta?: {
   totalVideos?: number
   thumbnailPath?: string
   thumbnailDataUrl?: string
+  sourceVideoPath?: string
+  vidDuration?: number
+  introDuration?: number
   outputFolder?: string
   lastOutputPath?: string
   task?: string

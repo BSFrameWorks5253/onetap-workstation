@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import './SplashScreen.css'
-import zenLogo from '../../assets/zen_final_nobg.png'
+import zenLogo from '../../assets/zen_final_nobg.webp'
 
 interface SplashScreenProps {
   onDone: () => void

@@ -54,8 +54,8 @@ export default function MorphingBrand({
     window.addEventListener('anything:ecosystem-auth-change', handleStorage)
     window.addEventListener('focus', loadProfile)
 
-    // Poll periodically for cross-app edits in Anything Master Hub
-    const pollInterval = setInterval(loadProfile, 4000)
+    // Poll infrequently for cross-app edits in Anything Master Hub (storage/focus/IPC handle immediate updates)
+    const pollInterval = setInterval(loadProfile, 30000)
 
     let unsubProfile: (() => void) | undefined
     if (api?.userProfile?.onProfileUpdated) {

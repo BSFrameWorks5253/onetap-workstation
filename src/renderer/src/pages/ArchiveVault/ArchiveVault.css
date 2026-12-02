@@ -840,6 +840,11 @@
   font-feature-settings: 'tnum';
 }
 
+.vault-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
 .vault-table tr:hover td {
   background: #F8FAFC;
 }
@@ -897,7 +902,12 @@
   border-right: 1px solid rgba(255, 255, 255, 0.04);
 }
 
-.vault-table-wrapper.density-compact .vault-table tr:hover td {
+.vault-table-wrapper.density-compact .vault-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 44px;
+}
+
+.vault-table tr:hover td {
   background: rgba(255, 255, 255, 0.05);
 }
 

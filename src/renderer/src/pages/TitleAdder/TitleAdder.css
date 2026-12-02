@@ -648,8 +648,10 @@
   border: 1px solid var(--border);
   background: var(--surface-2);
   cursor: pointer;
-  transition: all var(--dur-fast) var(--ease-out);
+  transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
   user-select: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
 }
 
 /* Base states: subtle color cards based on preference state */
@@ -2331,7 +2333,7 @@
     0 0 0 1px rgba(255, 255, 255, 0.1) inset,
     0 0 20px color-mix(in srgb, var(--accent-adder, #6366F1) 20%, transparent);
   padding: 8px;
-  backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: var(--glass-blur);
 }
 
 .ta-thumb-dropdown-header {
@@ -2522,7 +2524,7 @@
   border-radius: 10px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
   padding: 6px;
-  backdrop-filter: blur(20px);
+  backdrop-filter: var(--glass-blur);
   display: flex;
   flex-direction: column;
   gap: 3px;

@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import './SetupWizard.css'
-import zenLogo from '../../assets/zen_final_nobg.png'
+import zenLogo from '../../assets/zen_final_nobg.webp'
 import heroBannerSvg from '../../assets/hero_animated.svg'
 
 interface SetupWizardProps {

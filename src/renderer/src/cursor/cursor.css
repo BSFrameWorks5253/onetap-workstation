@@ -29,8 +29,7 @@
 
 html.custom-cursor-enabled,
 html.custom-cursor-enabled body,
-body.custom-cursor-enabled,
-body.custom-cursor-enabled * {
+body.custom-cursor-enabled {
   cursor: var(--cursor-default);
 }
 
@@ -52,7 +51,6 @@ body.custom-cursor-enabled [role="checkbox"],
 body.custom-cursor-enabled [role="radio"],
 body.custom-cursor-enabled [role="option"],
 body.custom-cursor-enabled [role="treeitem"],
-body.custom-cursor-enabled [onclick],
 body.custom-cursor-enabled input[type="button"],
 body.custom-cursor-enabled input[type="submit"],
 body.custom-cursor-enabled input[type="reset"],
@@ -61,16 +59,7 @@ body.custom-cursor-enabled input[type="radio"],
 body.custom-cursor-enabled .clickable,
 body.custom-cursor-enabled .nav-item,
 body.custom-cursor-enabled .btn,
-body.custom-cursor-enabled .tab-btn,
-body.custom-cursor-enabled [class*="clickable"],
-body.custom-cursor-enabled [class*="button"],
-body.custom-cursor-enabled [class*="nav-item"],
-body.custom-cursor-enabled [style*="cursor: pointer"],
-body.custom-cursor-enabled [style*="cursor:pointer"],
-body.custom-cursor-enabled [style*="cursor: grab"],
-body.custom-cursor-enabled [style*="cursor:grab"],
-body.custom-cursor-enabled [style*="cursor:hand"],
-body.custom-cursor-enabled [style*="cursor: hand"] {
+body.custom-cursor-enabled .tab-btn {
   cursor: var(--cursor-hover) !important;
 }
 

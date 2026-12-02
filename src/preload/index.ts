@@ -641,6 +641,9 @@ contextBridge.exposeInMainWorld('api', {
   island: {
     setSize: (width: number, height: number) => ipcRenderer.invoke('island:setSize', width, height),
     setIgnoreMouseEvents: (ignore: boolean) => ipcRenderer.invoke('island:setIgnoreMouseEvents', ignore),
+    setExpanded: (expanded: boolean) => ipcRenderer.send('island:setExpanded', expanded),
+    getPosition: () => ipcRenderer.invoke('island:getPosition'),
+    setPosition: (x: number, y: number) => ipcRenderer.send('island:setPosition', x, y),
     savePosition: (x: number, y: number) => ipcRenderer.invoke('island:savePosition', x, y),
     action: (action: string, payload?: any) => ipcRenderer.invoke('island:action', action, payload),
     close: () => ipcRenderer.invoke('island:close'),

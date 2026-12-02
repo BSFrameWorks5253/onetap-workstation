@@ -1,6 +1,6 @@
 {
   "name": "One_Tap",
-  "version": "26.11.46",
+  "version": "26.12.0",
   "description": "UniDesk Studio \u2014 Next-Generation Automated Video Production Workstation, Sequential Multi-Batch Rendering Engine and Media Asset Management Platform for Windows and Linux.",
   "author": "BS.Framework <bs.framework5253@gmail.com>",
   "license": "SEE LICENSE IN LICENSE",
@@ -15,6 +15,7 @@
     "dev:live": "node scripts/run-dev.js dev --live",
     "live": "node .agent/skills/live-edit/scripts/live.mjs start",
     "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
     "preview": "node scripts/run-dev.js preview",
     "build:linux": "npm run build && electron-builder --linux",
     "build:linux:deb": "npm run build && electron-builder --linux deb",

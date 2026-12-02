@@ -49,9 +49,9 @@
 
   /* -- Physical Glassmorphism Core Visual Tokens -------------- */
   --glass-base:         rgba(16, 16, 16, 0.45);
-  --glass-blur:         blur(20px) saturate(180%);
-  --glass-blur-stage:   blur(12px) saturate(160%);
-  --glass-blur-sidebar: blur(24px) saturate(180%);
+  --glass-blur:         none;
+  --glass-blur-stage:   none;
+  --glass-blur-sidebar: none;
   --glass-border-specular: 0.5px solid rgba(255, 255, 255, 0.08);
   --glass-sheen:        linear-gradient(135deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0.02) 100%);
 
@@ -85,8 +85,8 @@
   --shadow-glow-emerald: rgba(16, 185, 129, 0.35);
 
   /* -- Glassmorphism & Specular Highlights -----------  */
-  --glass-blur: blur(24px) saturate(180%);
-  --glass-blur-heavy: blur(40px) saturate(200%);
+  --glass-blur: none;
+  --glass-blur-heavy: blur(10px) saturate(130%);
   --glass-bg: rgba(250, 246, 238, 0.92);
   --glass-bg-heavy: rgba(250, 246, 238, 0.98);
   --glass-border: rgba(221, 209, 188, 0.85);

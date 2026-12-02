@@ -15,9 +15,15 @@ import java.util.Date
 import java.util.Locale
 
 object InfographicBitmapRenderer {
-    fun generateCampaignInfographic(context: Context, campaign: SafarCampaign): File {
+    fun generateCampaignInfographic(
+        context: Context,
+        campaign: SafarCampaign,
+        excludedTitles: Set<String> = emptySet()
+    ): File {
+        val includedTasks = campaign.tasks.filter { it.title !in excludedTitles }
+        val excludedCount = campaign.tasks.size - includedTasks.size
         val width = 1080
-        val height = (960 + (campaign.tasks.size * 68)).coerceAtLeast(1150)
+        val height = (960 + (includedTasks.size.coerceAtLeast(1) * 68)).coerceAtLeast(1150)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
@@ -64,7 +70,7 @@ object InfographicBitmapRenderer {
         val stagePaint = Paint().apply { textSize = 21f; typeface = Typeface.DEFAULT_BOLD; isAntiAlias = true }
         val dotPaint = Paint().apply { isAntiAlias = true }
 
-        campaign.tasks.forEachIndexed { idx, t ->
+        includedTasks.forEachIndexed { idx, t ->
             val rect = RectF(60f, y, (width - 60).toFloat(), y + 54f)
             canvas.drawRoundRect(rect, 12f, 12f, rowBg)
             canvas.drawRoundRect(rect, 12f, 12f, rowBorder)
@@ -76,6 +82,13 @@ object InfographicBitmapRenderer {
             val st = t.stage.title.uppercase(Locale.ROOT)
             canvas.drawText(st, (width - 90).toFloat() - stagePaint.measureText(st), y + 35f, stagePaint)
             y += 66f
+        }
+
+        if (excludedCount > 0) {
+            canvas.drawText(
+                "$excludedCount previously sent uploaded date(s) omitted",
+                60f, height - 80f, Paint().apply { color = Color.parseColor("#64748B"); textSize = 21f; isAntiAlias = true }
+            )
         }
 
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())

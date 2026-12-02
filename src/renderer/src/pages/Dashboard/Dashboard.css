@@ -47,8 +47,8 @@
 /* ── Deluxe Quick Stat Cards ── */
 .db-quick-stat-card {
   background: var(--surface) !important;
-  backdrop-filter: var(--glass-blur, blur(20px)) !important;
-  -webkit-backdrop-filter: var(--glass-blur, blur(20px)) !important;
+  backdrop-filter: var(--glass-blur) !important;
+  -webkit-backdrop-filter: var(--glass-blur) !important;
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-card);
   padding: 14px 18px;
@@ -154,8 +154,8 @@
   align-items: center;
   gap: 16px;
   background: var(--surface) !important;
-  backdrop-filter: var(--glass-blur, blur(24px)) !important;
-  -webkit-backdrop-filter: var(--glass-blur, blur(24px)) !important;
+  backdrop-filter: var(--glass-blur) !important;
+  -webkit-backdrop-filter: var(--glass-blur) !important;
   border: 1px solid var(--border) !important;
   border-radius: var(--radius-card);
   overflow: hidden;
@@ -295,8 +295,8 @@
     var(--surface) 60%,
     color-mix(in srgb, #A855F7 8%, var(--surface-2)) 100%
   ) !important;
-  backdrop-filter: var(--glass-blur, blur(28px)) !important;
-  -webkit-backdrop-filter: var(--glass-blur, blur(28px)) !important;
+  backdrop-filter: var(--glass-blur) !important;
+  -webkit-backdrop-filter: var(--glass-blur) !important;
   border: 1px solid color-mix(in srgb, var(--theme-accent, #6366F1) 25%, var(--border)) !important;
   border-radius: var(--radius-xl, 18px);
   position: relative;

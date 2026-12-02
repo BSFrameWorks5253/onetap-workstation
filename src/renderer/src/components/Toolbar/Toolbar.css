@@ -8,8 +8,8 @@
   height: 48px;
   flex-shrink: 0;
   background: color-mix(in srgb, var(--surface) 96%, transparent);
-  backdrop-filter: var(--glass-blur, blur(28px));
-  -webkit-backdrop-filter: var(--glass-blur, blur(28px));
+  backdrop-filter: var(--glass-blur, blur(12px));
+  -webkit-backdrop-filter: var(--glass-blur, blur(12px));
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;

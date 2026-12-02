@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import zenLogoImg from '../../assets/zen_final_nobg.png'
+import zenLogoImg from '../../assets/zen_final_nobg.webp'
 
 interface AmbientParticle {
   x: number

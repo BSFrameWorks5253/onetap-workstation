@@ -64,7 +64,12 @@ fun WhatsAppBriefingSheet(campaign: SafarCampaign, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = SafarRepository.getInstance()
-    val briefingText = remember(campaign) { repo.generateWhatsAppBriefingText(campaign) }
+    var excludeSent by remember { mutableStateOf(true) }
+    val sentDates = remember(campaign.name, excludeSent) { repo.getSentBriefingDates(campaign.name) }
+    val excludedTitles = remember(campaign, sentDates, excludeSent) {
+        if (!excludeSent) emptySet() else campaign.tasks.filter { it.isVideoDelivered && it.title in sentDates }.map { it.title }.toSet()
+    }
+    val briefingText = remember(campaign, excludeSent, sentDates) { repo.generateWhatsAppBriefingText(campaign, excludeSent) }
     var isImageMode by remember { mutableStateOf(true) }
     var isSendingBot by remember { mutableStateOf(false) }
 
@@ -91,12 +96,35 @@ fun WhatsAppBriefingSheet(campaign: SafarCampaign, onDismiss: () -> Unit) {
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(campaign.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("${campaign.overallPercentage}% Video Delivered • ${campaign.deliveredPhotosCount}/${campaign.totalDates} Photos Uploaded", color = TextSecondary, fontSize = 12.sp)
+                        Text("${campaign.overallPercentage}% Video Delivered • ${campaign.tasks.size - excludedTitles.size} Included (${excludedTitles.size} Old Sent Excluded)", color = TextSecondary, fontSize = 12.sp)
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (excludeSent) "Omit Old Sent Dates: ON" else "Omit Old Sent Dates: OFF",
+                        color = IndigoPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { excludeSent = !excludeSent }.padding(vertical = 4.dp)
+                    )
+                    if (sentDates.isNotEmpty()) {
+                        Text(
+                            text = "Reset Sent History",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                repo.resetBriefingSentDates(campaign.name)
+                                excludeSent = false
+                                excludeSent = true
+                                Toast.makeText(context, "Sent history reset", Toast.LENGTH_SHORT).show()
+                            }.padding(vertical = 4.dp)
+                        )
                     }
                 }
                 Button(
                     onClick = {
-                        val file = InfographicBitmapRenderer.generateCampaignInfographic(context, campaign)
+                        val file = InfographicBitmapRenderer.generateCampaignInfographic(context, campaign, excludedTitles)
+                        repo.markBriefingDatesSent(campaign)
                         WhatsAppShareManager.shareImage(context, file, "📊 *${campaign.name}* (${campaign.overallPercentage}% Delivered)")
                     },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -119,7 +147,8 @@ fun WhatsAppBriefingSheet(campaign: SafarCampaign, onDismiss: () -> Unit) {
                         onClick = {
                             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                                 .setPrimaryClip(ClipData.newPlainText("Briefing", briefingText))
-                            Toast.makeText(context, "Copied!", Toast.LENGTH_SHORT).show()
+                            repo.markBriefingDatesSent(campaign)
+                            Toast.makeText(context, "Copied & marked sent!", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.weight(1f).height(46.dp), shape = RoundedCornerShape(12.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, LightBorder)
@@ -129,7 +158,10 @@ fun WhatsAppBriefingSheet(campaign: SafarCampaign, onDismiss: () -> Unit) {
                         Text("Copy", color = TextPrimary, fontSize = 13.sp)
                     }
                     Button(
-                        onClick = { WhatsAppShareManager.shareTextMessage(context, briefingText) },
+                        onClick = {
+                            repo.markBriefingDatesSent(campaign)
+                            WhatsAppShareManager.shareTextMessage(context, briefingText)
+                        },
                         modifier = Modifier.weight(1.3f).height(46.dp), shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366), contentColor = Color.White)
                     ) {

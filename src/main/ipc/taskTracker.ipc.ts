@@ -841,13 +841,51 @@ function _legacyIsDateFolder(name: string): boolean {
   )
 }
 
-function scanFolderMedia(folderPath: string, maxDepth = 2, currentDepth = 0): { videoCount: number; totalSize: number; mtime: number } {
+function extractEventCodeFromFilename(filename: string): string | null {
+  const stem = path.basename(filename, path.extname(filename)).replace(/\.(tmp|temp)$/i, '').trim()
+  if (!stem) return null
+  // Ignore Group Photo helper clips
+  if (/(?:^|[\s_.-])(?:group[_\s-]?photo|gp)(?:[\s_.-]*\d*)?(?:[\s_.-]|$)/i.test(stem)) return null
+
+  const WORD_TO_CODE: Record<string, string> = {
+    QADAM: 'Q',
+    ZIYAFAT: 'Z',
+    MAJLIS: 'M',
+    BETHAK: 'B',
+    NIKAAH: 'N',
+    NIKAH: 'N',
+    WAAZ: 'WAAZ',
+    IDAARA: 'ID',
+    IDARAAT: 'ID'
+  }
+
+  // Match patterns like "01-05Q", "10MZ", "03AQ", "02QMZ", "12WAAZ"
+  const numCode = stem.match(/(?:^|[\s_-])(?:\d{1,3}[\s_-]*)?(QMZ|MZ|BQ|BZ|SQ|AQ|BM|TNQ|TJR|FMB|IFS|KGS|MKB|MUL|MYN|TQN|ID|IF|IST|MF|MO|MQ|OD|OZ|SH|TQ|WD|ZO|WAAZ|NIKAAH|NIKAH|ZIYAFAT|MAJLIS|BETHAK|QADAM|IDAARA|Q|Z|M|N|H)(?:[\s_-]*\d+)?(?:[\s_.-]|$)/i)
+  if (numCode) {
+    const raw = numCode[1].toUpperCase()
+    return WORD_TO_CODE[raw] || raw
+  }
+
+  // Fallback: trailing code after hyphen/underscore e.g. "...-03AQ-30472939"
+  const embedded = stem.match(/\d{1,3}(QMZ|MZ|BQ|BZ|SQ|AQ|BM|TNQ|TJR|FMB|WAAZ|ID|SH|Q|Z|M|N|H)(?:[\s_.-]|$)/i)
+  if (embedded) {
+    return embedded[1].toUpperCase()
+  }
+  return null
+}
+
+function scanFolderMedia(
+  folderPath: string,
+  maxDepth = 2,
+  currentDepth = 0
+): { videoCount: number; totalSize: number; mtime: number; eventCounts: Record<string, number> } {
   let videoCount = 0
   let totalSize = 0
   let maxMtime = 0
+  const eventCounts: Record<string, number> = {}
 
   if (currentDepth > maxDepth || !folderPath || !fs.existsSync(folderPath)) {
-    return { videoCount, totalSize, mtime: 0 }
+    return { videoCount, totalSize, mtime: 0, eventCounts }
   }
 
   try {
@@ -860,10 +898,15 @@ function scanFolderMedia(folderPath: string, maxDepth = 2, currentDepth = 0): { 
         videoCount += sub.videoCount
         totalSize += sub.totalSize
         if (sub.mtime > maxMtime) maxMtime = sub.mtime
+        for (const [k, v] of Object.entries(sub.eventCounts)) {
+          eventCounts[k] = (eventCounts[k] || 0) + v
+        }
       } else if (ent.isFile()) {
         const ext = path.extname(ent.name).toLowerCase()
         if (VIDEO_EXTS.has(ext)) {
           videoCount++
+          const code = extractEventCodeFromFilename(ent.name)
+          if (code) eventCounts[code] = (eventCounts[code] || 0) + 1
           try {
             const st = fs.statSync(full)
             totalSize += st.size
@@ -874,7 +917,7 @@ function scanFolderMedia(folderPath: string, maxDepth = 2, currentDepth = 0): { 
     }
   } catch {}
 
-  return { videoCount, totalSize, mtime: maxMtime }
+  return { videoCount, totalSize, mtime: maxMtime, eventCounts }
 }
 
 function checkAdobeProject(folderPath: string): { hasPrproj: boolean; prprojPath?: string; modifiedAt?: number; hasAutoSave: boolean } {
@@ -1581,10 +1624,12 @@ function scanSingleWorkspace(
       if (!renderedAtTime) renderedAtTime = undefined
 
       // Catalog Final outputs
+      let eventCounts: Record<string, number> = {}
       if (matchedFinalPath && fs.existsSync(matchedFinalPath)) {
         const stats = scanFolderMedia(matchedFinalPath)
         renderVideoCount = stats.videoCount
         renderSizeBytes = stats.totalSize
+        eventCounts = stats.eventCounts
         if (stats.mtime > 0) renderedAtTime = stats.mtime
 
         try {
@@ -1673,11 +1718,14 @@ function scanSingleWorkspace(
             const stats = scanFolderMedia(candPath)
             renderVideoCount = stats.videoCount
             renderSizeBytes = stats.totalSize
+            if (Object.keys(eventCounts).length === 0) eventCounts = stats.eventCounts
             if (stats.mtime > 0) renderedAtTime = stats.mtime
           } else {
             for (const ent of subs) {
               if (ent.isFile() && VIDEO_EXTS.has(path.extname(ent.name).toLowerCase())) {
                 renderVideoCount++
+                const code = extractEventCodeFromFilename(ent.name)
+                if (code) eventCounts[code] = (eventCounts[code] || 0) + 1
                 try {
                   const st = fs.statSync(path.join(dateFolderPath, ent.name))
                   renderSizeBytes += st.size
@@ -1692,6 +1740,13 @@ function scanSingleWorkspace(
       const safarDateKey = `${safarFolderName.toLowerCase()}::${dateKey}`
       const uploadMatchPath = uploadFoldersMap.get(safarDateKey) || (toUploadPath && path.basename(toUploadPath).toLowerCase() === safarFolderName.toLowerCase() ? uploadFoldersMap.get(dateKey) : null) || null
       const deleteMatchPath = deleteFoldersMap.get(safarDateKey) || (toDeletePath && path.basename(toDeletePath).toLowerCase() === safarFolderName.toLowerCase() ? deleteFoldersMap.get(dateKey) : null) || null
+
+      if (Object.keys(eventCounts).length === 0) {
+        const fallbackScanDir = uploadMatchPath || deleteMatchPath || dateFolderPath
+        if (fallbackScanDir && fs.existsSync(fallbackScanDir)) {
+          eventCounts = scanFolderMedia(fallbackScanDir, 2).eventCounts
+        }
+      }
 
       let status: TaskStatus = 'editing_pending'
 
@@ -1737,7 +1792,8 @@ function scanSingleWorkspace(
           hasPrproj: prInfo.hasPrproj,
           hasAutoSave: prInfo.hasAutoSave,
           isRendered: isRenderedInFinal,
-          driveLabel: workingDriveLabel
+          driveLabel: workingDriveLabel,
+          eventCounts
         }
       }
 

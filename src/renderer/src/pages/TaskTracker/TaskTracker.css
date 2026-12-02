@@ -1151,6 +1151,8 @@
   padding: 14px 20px;
   border-bottom: 1px solid var(--border-subtle, var(--border));
   transition: background 0.15s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
 }
 
 @media (max-width: 1100px) {
@@ -1158,6 +1160,11 @@
     grid-template-columns: 1fr auto;
     gap: 12px;
   }
+}
+
+.tracker-table tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
 }
 
 .date-item-row:last-child {
@@ -1857,6 +1864,8 @@
   padding: 4px;
   border-radius: 8px;
   transition: background 0.15s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
   user-select: none;
 }
 

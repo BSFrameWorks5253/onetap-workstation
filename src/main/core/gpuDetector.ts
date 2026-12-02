@@ -11,11 +11,14 @@
  * ====================================================================
  */
 
-import { spawnSync } from 'child_process'
+import { execFile, spawnSync } from 'child_process'
+import { promisify } from 'util'
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { get } from './settingsManager'
+
+const execFileAsync = promisify(execFile)
 
 interface EncoderResult {
   label: string
@@ -265,21 +268,21 @@ export function warmEncoderCache(): void {
     try {
       getVideoEncoder()
     } catch {}
-  }, 1500)
+  }, 4000)
 }
 
-export function checkFfmpeg(): { ok: boolean; message: string } {
+export async function checkFfmpeg(): Promise<{ ok: boolean; message: string }> {
   try {
     const ffmpegExe = getFfmpegExePath()
     const ffprobeExe = getFfprobeExePath()
 
-    const r = spawnSync(ffmpegExe, ['-version'], { timeout: 3000, windowsHide: true, env: process.env })
-    const r2 = spawnSync(ffprobeExe, ['-version'], { timeout: 3000, windowsHide: true, env: process.env })
+    await Promise.all([
+      execFileAsync(ffmpegExe, ['-version'], { timeout: 3000, windowsHide: true, env: process.env }),
+      execFileAsync(ffprobeExe, ['-version'], { timeout: 3000, windowsHide: true, env: process.env })
+    ])
 
-    if (r.status === 0 && r2.status === 0) {
-      return { ok: true, message: 'FFmpeg & FFprobe ready.' }
-    }
-  } catch (err: any) {
+    return { ok: true, message: 'FFmpeg & FFprobe ready.' }
+  } catch {
     // Non-blocking catch
   }
   return { ok: true, message: 'FFmpeg check bypassed.' }

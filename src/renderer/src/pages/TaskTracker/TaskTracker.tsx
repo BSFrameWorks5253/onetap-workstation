@@ -2,6 +2,13 @@ import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { useToast } from '../../components/Toast'
 import { useSound } from '../../components/SoundProvider'
 import Modal from '../../components/Modal'
+import SafarBriefingModal, {
+  aggregateEventCounts,
+  formatExecutiveSafarText,
+  getEventDisplayName,
+  loadSentDatesForSafar,
+  saveSentDatesForSafar
+} from './SafarBriefingModal'
 import { PageIcon } from '../../components/PageIcon'
 import { anyShareRealtimeService } from '../../services/anyshareRealtimeService'
 import {
@@ -172,6 +179,8 @@ export default function TaskTracker(): JSX.Element {
   const [selectedTasks, setSelectedTasks] = useState<Record<string, boolean>>({})
   const [quickFilter, setQuickFilter] = useState<'all' | 'missing_prproj' | 'in_process' | 'to_upload' | 'offline_drives'>('all')
   const [focusedSafarIndex, setFocusedSafarIndex] = useState<number>(-1)
+  const [briefingSafar, setBriefingSafar] = useState<SafarGroupItem | null>(null)
+  const [eventViewMode, setEventViewMode] = useState<Record<string, 'total' | 'datewise'>>({})
   const searchInputRef = useRef<HTMLInputElement>(null)
   const safarCardRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
@@ -858,27 +867,38 @@ export default function TaskTracker(): JSX.Element {
     })
   }
 
-  // ── 1-Click WhatsApp Formatter ──
+  // ── 1-Click Executive WhatsApp Formatter ──
   const handleCopyWhatsApp = (safar: SafarGroupItem) => {
     playSuccess()
-    const pct = safar.totalDays > 0 ? Math.round((safar.completedDays / safar.totalDays) * 100) : 0
-    const trophy = safar.isSafarDone ? ' [100% COMPLETE]' : ''
-    const header = `*${safar.safarName}* (${safar.completedDays}/${safar.totalDays} Done - ${pct}%)${trophy}\n`
-
-    const lines = (safar.tasks || []).map(t => {
-      const cfg = STATUS_CONFIG[t.status] || STATUS_CONFIG.editing_pending
-      let extra = ''
-      if (t.renderedAt) {
-        extra = ` (Rendered ${new Date(t.renderedAt).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })})`
-      }
-      return `• *${t.dateFolder}*: ${cfg.label}${extra}`
+    const sentSet = new Set(loadSentDatesForSafar(safar.safarName))
+    const includedTasks = (safar.tasks || []).filter(t => {
+      const isUp = t.status === 'uploaded' || t.status === 'submitted'
+      return !(isUp && sentSet.has(t.dateFolder))
+    })
+    const excludedTasks = (safar.tasks || []).filter(t => {
+      const isUp = t.status === 'uploaded' || t.status === 'submitted'
+      return isUp && sentSet.has(t.dateFolder)
     })
 
-    const text = header + lines.join('\n') + `\n\n_Auto-Tracked via Uni Desk One Tap_`
+    const mode = eventViewMode[safar.safarName] || 'total'
+    const text = formatExecutiveSafarText({
+      safar: safar as any,
+      includedTasks: includedTasks as any,
+      excludedTasks: excludedTasks as any,
+      countMode: mode
+    })
+
     navigator.clipboard.writeText(text)
+    const newlySent = includedTasks
+      .filter(t => t.status === 'uploaded' || t.status === 'submitted')
+      .map(t => t.dateFolder)
+    if (newlySent.length > 0) {
+      saveSentDatesForSafar(safar.safarName, [...sentSet, ...newlySent])
+    }
+
     showToast({
-      title: 'WhatsApp Status Copied!',
-      message: `Clean formatted update for "${safar.safarName}" ready to paste.`,
+      title: 'Executive Briefing Copied!',
+      message: `Formatted ${mode === 'total' ? 'Total' : 'Date-Wise'} briefing for "${safar.safarName}" copied (${includedTasks.length} included${excludedTasks.length > 0 ? `, ${excludedTasks.length} old sent omitted` : ''}).`,
       type: 'success'
     })
   }
@@ -2379,11 +2399,19 @@ export default function TaskTracker(): JSX.Element {
                       </button>
                       <button
                         className="safar-action-btn"
+                        onClick={() => { playTick(); setBriefingSafar(safar) }}
+                        title="Open Infographic & Formatted Briefing (Total / Date-Wise Counts)"
+                      >
+                        <PageIcon pageKey="image" size={12} color="#A78BFA" style={{ marginRight: 4 }} />
+                        Briefing & Graphic
+                      </button>
+                      <button
+                        className="safar-action-btn"
                         onClick={() => handleCopyWhatsApp(safar)}
-                        title="Copy clean WhatsApp status report"
+                        title="Copy clean formatted WhatsApp briefing"
                       >
                         <PageIcon pageKey="file_text" size={12} style={{ marginRight: 4 }} />
-                        Copy WhatsApp
+                        Copy Text
                       </button>
                       <button
                         className="safar-action-btn"
@@ -2406,6 +2434,103 @@ export default function TaskTracker(): JSX.Element {
                   {/* Dates List */}
                   {!isCollapsed && (
                     <div className="safar-dates-list">
+                      {(() => {
+                        const safarTasks = safar.filteredTasks || safar.tasks || []
+                        const totalEv = aggregateEventCounts(safarTasks as any)
+                        const evEntries = Object.entries(totalEv).sort((a, b) => b[1] - a[1])
+                        if (evEntries.length === 0) return null
+                        const curEvMode = eventViewMode[safar.safarName] || 'total'
+                        return (
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '6px',
+                              padding: '8px 12px',
+                              marginBottom: '8px',
+                              borderRadius: '10px',
+                              background: 'var(--surface-2)',
+                              border: '1px solid var(--border)'
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--text-secondary)' }}>
+                                Event Breakdown ({curEvMode === 'total' ? 'Total' : 'Date-Wise'})
+                              </span>
+                              <div style={{ display: 'flex', gap: '4px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setEventViewMode(prev => ({ ...prev, [safar.safarName]: 'total' }))}
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--border)',
+                                    background: curEvMode === 'total' ? 'var(--theme-accent, #6366F1)' : 'transparent',
+                                    color: curEvMode === 'total' ? '#FFFFFF' : 'var(--text-muted)',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Total
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEventViewMode(prev => ({ ...prev, [safar.safarName]: 'datewise' }))}
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '6px',
+                                    border: '1px solid var(--border)',
+                                    background: curEvMode === 'datewise' ? 'var(--theme-accent, #6366F1)' : 'transparent',
+                                    color: curEvMode === 'datewise' ? '#FFFFFF' : 'var(--text-muted)',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer'
+                                  }}
+                                >
+                                  Date-Wise
+                                </button>
+                              </div>
+                            </div>
+                            {curEvMode === 'total' ? (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                {evEntries.map(([code, count]) => (
+                                  <span
+                                    key={code}
+                                    style={{
+                                      padding: '2px 8px',
+                                      borderRadius: '999px',
+                                      background: 'rgba(99, 102, 241, 0.12)',
+                                      border: '1px solid rgba(99, 102, 241, 0.25)',
+                                      fontSize: '11px',
+                                      fontWeight: 600,
+                                      color: 'var(--text-primary)'
+                                    }}
+                                  >
+                                    {getEventDisplayName(code)}: <strong>{count}</strong>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                {safarTasks
+                                  .filter(t => Object.keys(t.metadata?.eventCounts || {}).length > 0)
+                                  .map(t => (
+                                    <div key={`ev-${t.dateFolder}`} style={{ fontSize: '11.5px', color: 'var(--text-secondary)', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                      <strong style={{ color: 'var(--text-primary)' }}>{t.dateFolder}:</strong>
+                                      <span>
+                                        {Object.entries(t.metadata?.eventCounts || {})
+                                          .sort((a, b) => b[1] - a[1])
+                                          .map(([c, n]) => `${n} ${c}`)
+                                          .join(' · ')}
+                                      </span>
+                                    </div>
+                                  ))}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                       {(safar.filteredTasks || safar.tasks || []).map(task => {
                         const cfg = STATUS_CONFIG[task.status] || STATUS_CONFIG.editing_pending
                         const currentStep = cfg.stepIndex
@@ -3235,6 +3360,13 @@ export default function TaskTracker(): JSX.Element {
           </div>
         </Modal>
       )}
+
+      <SafarBriefingModal
+        isOpen={Boolean(briefingSafar)}
+        safar={briefingSafar as any}
+        onClose={() => setBriefingSafar(null)}
+        onToast={showToast}
+      />
     </div>
   )
 }

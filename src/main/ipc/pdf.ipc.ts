@@ -41,14 +41,14 @@ export function registerPdfIPC(_getWin: WinGetter): void {
 
       for (const filePath of params.filePaths) {
         if (!fs.existsSync(filePath)) continue
-        const pdfBytes = fs.readFileSync(filePath)
+        const pdfBytes = await fs.promises.readFile(filePath)
         const pdfDoc = await PDFDocument.load(pdfBytes)
         const copiedPages = await mergedPdf.copyPages(pdfDoc, pdfDoc.getPageIndices())
         copiedPages.forEach((page) => mergedPdf.addPage(page))
       }
 
       const mergedPdfBytes = await mergedPdf.save()
-      fs.writeFileSync(params.outputPath, mergedPdfBytes)
+      await fs.promises.writeFile(params.outputPath, mergedPdfBytes)
       return { success: true, outputPath: params.outputPath }
     } catch (err: any) {
       console.error('[PDF IPC] Merge failed:', err)
@@ -60,9 +60,9 @@ export function registerPdfIPC(_getWin: WinGetter): void {
   ipcMain.handle('pdf:split', async (_e, params: { filePath: string; outputFolder: string; splitMode: 'single' | 'ranges'; ranges?: string }) => {
     try {
       if (!fs.existsSync(params.filePath)) throw new Error('Source file does not exist.')
-      fs.mkdirSync(params.outputFolder, { recursive: true })
+      await fs.promises.mkdir(params.outputFolder, { recursive: true })
 
-      const pdfBytes = fs.readFileSync(params.filePath)
+      const pdfBytes = await fs.promises.readFile(params.filePath)
       const srcPdf = await PDFDocument.load(pdfBytes)
       const totalPages = srcPdf.getPageCount()
       const baseName = path.basename(params.filePath, path.extname(params.filePath))
@@ -77,7 +77,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
           const newBytes = await newPdf.save()
           
           const outPath = path.join(params.outputFolder, `${baseName}_page_${i + 1}.pdf`)
-          fs.writeFileSync(outPath, newBytes)
+          await fs.promises.writeFile(outPath, newBytes)
           outputs.push(outPath)
         }
       } else if (params.splitMode === 'ranges' && params.ranges) {
@@ -108,7 +108,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
           
           const newBytes = await newPdf.save()
           const outPath = path.join(params.outputFolder, `${baseName}_range_${part}.pdf`)
-          fs.writeFileSync(outPath, newBytes)
+          await fs.promises.writeFile(outPath, newBytes)
           outputs.push(outPath)
         }
       }
@@ -124,7 +124,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
   ipcMain.handle('pdf:watermark', async (_e, params: { filePath: string; outputPath: string; text: string; opacity?: number }) => {
     try {
       if (!fs.existsSync(params.filePath)) throw new Error('Source file does not exist.')
-      const pdfBytes = fs.readFileSync(params.filePath)
+      const pdfBytes = await fs.promises.readFile(params.filePath)
       const pdfDoc = await PDFDocument.load(pdfBytes)
       
       const helveticaFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold)
@@ -145,7 +145,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
       }
 
       const newPdfBytes = await pdfDoc.save()
-      fs.writeFileSync(params.outputPath, newPdfBytes)
+      await fs.promises.writeFile(params.outputPath, newPdfBytes)
       return { success: true, outputPath: params.outputPath }
     } catch (err: any) {
       console.error('[PDF IPC] Watermark failed:', err)
@@ -157,7 +157,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
   ipcMain.handle('pdf:protect', async (_e, params: { filePath: string; outputPath: string; userPassword?: string; ownerPassword?: string }) => {
     try {
       if (!fs.existsSync(params.filePath)) throw new Error('Source file does not exist.')
-      const pdfBytes = fs.readFileSync(params.filePath)
+      const pdfBytes = await fs.promises.readFile(params.filePath)
       const pdfDoc = await PDFDocument.load(pdfBytes)
       
       const securePdfBytes = await pdfDoc.save({
@@ -166,7 +166,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
         updateMetadata: true
       } as any)
 
-      fs.writeFileSync(params.outputPath, securePdfBytes)
+      await fs.promises.writeFile(params.outputPath, securePdfBytes)
       return { success: true, outputPath: params.outputPath }
     } catch (err: any) {
       console.error('[PDF IPC] Protect failed:', err)
@@ -178,14 +178,14 @@ export function registerPdfIPC(_getWin: WinGetter): void {
   ipcMain.handle('pdf:decrypt', async (_e, params: { filePath: string; outputPath: string; password?: string }) => {
     try {
       if (!fs.existsSync(params.filePath)) throw new Error('Source file does not exist.')
-      const pdfBytes = fs.readFileSync(params.filePath)
+      const pdfBytes = await fs.promises.readFile(params.filePath)
       
       const pdfDoc = await PDFDocument.load(pdfBytes, {
         password: params.password || undefined
       } as any)
       
       const decPdfBytes = await pdfDoc.save()
-      fs.writeFileSync(params.outputPath, decPdfBytes)
+      await fs.promises.writeFile(params.outputPath, decPdfBytes)
       return { success: true, outputPath: params.outputPath }
     } catch (err: any) {
       console.error('[PDF IPC] Decrypt failed:', err)
@@ -197,7 +197,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
   ipcMain.handle('pdf:metadata', async (_e, params: { filePath: string; outputPath: string; title?: string; author?: string; subject?: string; keywords?: string }) => {
     try {
       if (!fs.existsSync(params.filePath)) throw new Error('Source file does not exist.')
-      const pdfBytes = fs.readFileSync(params.filePath)
+      const pdfBytes = await fs.promises.readFile(params.filePath)
       const pdfDoc = await PDFDocument.load(pdfBytes)
       
       if (params.title !== undefined) pdfDoc.setTitle(params.title)
@@ -208,7 +208,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
       }
 
       const newPdfBytes = await pdfDoc.save()
-      fs.writeFileSync(params.outputPath, newPdfBytes)
+      await fs.promises.writeFile(params.outputPath, newPdfBytes)
       return { success: true, outputPath: params.outputPath }
     } catch (err: any) {
       console.error('[PDF IPC] Metadata failed:', err)
@@ -290,7 +290,7 @@ export function registerPdfIPC(_getWin: WinGetter): void {
   ipcMain.handle('pdf:convert-to-text-file', async (_e, params: { filePath: string; outputPath: string; format: 'txt' | 'doc' | 'csv' }) => {
     try {
       if (!fs.existsSync(params.filePath)) throw new Error('Source file does not exist.')
-      const pdfBytes = fs.readFileSync(params.filePath)
+      const pdfBytes = await fs.promises.readFile(params.filePath)
       
       const rawText = extractTextFromPdfBytes(pdfBytes)
       let finalContent = rawText

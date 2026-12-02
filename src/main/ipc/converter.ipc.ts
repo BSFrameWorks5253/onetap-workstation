@@ -46,13 +46,18 @@ export interface ImageFileInfo {
   dir: string
 }
 
-export function resolveVideoFiles(folder: string): { dir: string; videos: VideoFileInfo[] } {
+export async function resolveVideoFiles(folder: string): Promise<{ dir: string; videos: VideoFileInfo[] }> {
   let clean = cleanPath(folder)
-  if (!clean || !fs.existsSync(clean)) return { dir: clean, videos: [] }
+  if (!clean) return { dir: clean, videos: [] }
+  try {
+    await fs.promises.access(clean)
+  } catch {
+    return { dir: clean, videos: [] }
+  }
 
   // If clean is a directory, check if it contains a 'DVD', 'Final', or 'Final Titles' subfolder where rendered videos live
   try {
-    if (fs.statSync(clean).isDirectory()) {
+    if ((await fs.promises.stat(clean)).isDirectory()) {
       const candidateSubfolders = [
         'DVD', 'dvd', 'Dvd',
         'Final', 'final', 'FINAL',
@@ -60,22 +65,20 @@ export function resolveVideoFiles(folder: string): { dir: string; videos: VideoF
       ]
       for (const cand of candidateSubfolders) {
         const subCand = path.join(clean, cand)
-        if (fs.existsSync(subCand)) {
-          try {
-            if (fs.statSync(subCand).isDirectory()) {
-              const subEntries = fs.readdirSync(subCand)
-              const hasVideos = subEntries.some(f => 
-                !f.startsWith('.') && 
-                !f.toLowerCase().includes('_temp_') && 
-                VIDEO_EXTS.includes(path.extname(f).toLowerCase())
-              )
-              if (hasVideos) {
-                clean = subCand
-                break
-              }
+        try {
+          if ((await fs.promises.stat(subCand)).isDirectory()) {
+            const subEntries = await fs.promises.readdir(subCand)
+            const hasVideos = subEntries.some(f => 
+              !f.startsWith('.') && 
+              !f.toLowerCase().includes('_temp_') && 
+              VIDEO_EXTS.includes(path.extname(f).toLowerCase())
+            )
+            if (hasVideos) {
+              clean = subCand
+              break
             }
-          } catch {}
-        }
+          }
+        } catch {}
       }
     }
   } catch {}
@@ -84,7 +87,7 @@ export function resolveVideoFiles(folder: string): { dir: string; videos: VideoF
 
   // 1. Direct files in the target directory
   try {
-    const entries = fs.readdirSync(clean, { withFileTypes: true })
+    const entries = await fs.promises.readdir(clean, { withFileTypes: true })
     for (const ent of entries) {
       if (ent.isFile() && 
           !ent.name.startsWith('.') && 
@@ -105,7 +108,7 @@ export function resolveVideoFiles(folder: string): { dir: string; videos: VideoF
         if (ent.isDirectory() && !ent.name.startsWith('.') && !IGNORE_SUBDIRS.has(ent.name.toLowerCase())) {
           const subPath = path.join(clean, ent.name)
           try {
-            const subEntries = fs.readdirSync(subPath, { withFileTypes: true })
+            const subEntries = await fs.promises.readdir(subPath, { withFileTypes: true })
             const foundInSub: VideoFileInfo[] = []
             for (const subEnt of subEntries) {
               if (subEnt.isFile() && 
@@ -134,32 +137,35 @@ export function resolveVideoFiles(folder: string): { dir: string; videos: VideoF
   return { dir: clean, videos: results }
 }
 
-export function resolveImageFiles(folder: string): { dir: string; images: ImageFileInfo[] } {
+export async function resolveImageFiles(folder: string): Promise<{ dir: string; images: ImageFileInfo[] }> {
   const clean = cleanPath(folder)
-  if (!clean || !fs.existsSync(clean)) return { dir: clean, images: [] }
+  if (!clean) return { dir: clean, images: [] }
+  try {
+    await fs.promises.access(clean)
+  } catch {
+    return { dir: clean, images: [] }
+  }
 
   const results: ImageFileInfo[] = []
 
   // 1. Check Converted_JPEGs subfolder if present
   const convertedDir = path.join(clean, 'Converted_JPEGs')
-  if (fs.existsSync(convertedDir)) {
-    try {
-      const cEntries = fs.readdirSync(convertedDir, { withFileTypes: true })
-      for (const ent of cEntries) {
-        if (ent.isFile() && !ent.name.startsWith('.') && IMAGE_EXTS.includes(path.extname(ent.name).toLowerCase())) {
-          results.push({
-            fileName: ent.name,
-            fullPath: path.join(convertedDir, ent.name),
-            dir: convertedDir
-          })
-        }
+  try {
+    const cEntries = await fs.promises.readdir(convertedDir, { withFileTypes: true })
+    for (const ent of cEntries) {
+      if (ent.isFile() && !ent.name.startsWith('.') && IMAGE_EXTS.includes(path.extname(ent.name).toLowerCase())) {
+        results.push({
+          fileName: ent.name,
+          fullPath: path.join(convertedDir, ent.name),
+          dir: convertedDir
+        })
       }
-    } catch {}
-  }
+    }
+  } catch {}
 
   // 2. Direct files in the clean directory
   try {
-    const entries = fs.readdirSync(clean, { withFileTypes: true })
+    const entries = await fs.promises.readdir(clean, { withFileTypes: true })
     for (const ent of entries) {
       if (ent.isFile() && !ent.name.startsWith('.') && IMAGE_EXTS.includes(path.extname(ent.name).toLowerCase())) {
         const full = path.join(clean, ent.name)
@@ -179,7 +185,7 @@ export function resolveImageFiles(folder: string): { dir: string; images: ImageF
         if (ent.isDirectory() && ent.name !== 'Converted_JPEGs' && !ent.name.startsWith('.')) {
           const subPath = path.join(clean, ent.name)
           try {
-            const subEntries = fs.readdirSync(subPath, { withFileTypes: true })
+            const subEntries = await fs.promises.readdir(subPath, { withFileTypes: true })
             for (const subEnt of subEntries) {
               if (subEnt.isFile() && !subEnt.name.startsWith('.') && IMAGE_EXTS.includes(path.extname(subEnt.name).toLowerCase())) {
                 results.push({
@@ -314,8 +320,10 @@ export function registerConverterIPC(getWin: WinGetter): void {
     }
 
     // Auto-resolve image and video files (deep and multi-folder support)
-    const resolvedJpeg = resolveImageFiles(rawJpeg)
-    const resolvedVideo = resolveVideoFiles(rawVideo)
+    const [resolvedJpeg, resolvedVideo] = await Promise.all([
+      resolveImageFiles(rawJpeg),
+      resolveVideoFiles(rawVideo)
+    ])
 
     if (resolvedVideo.videos.length === 0) {
       return {
@@ -527,13 +535,13 @@ export function registerConverterIPC(getWin: WinGetter): void {
     let resolvedVideoDir = ''
 
     if (params.jpegFolder) {
-      const res = resolveImageFiles(params.jpegFolder)
+      const res = await resolveImageFiles(params.jpegFolder)
       images = res.images.map(i => i.fileName)
       resolvedJpegDir = res.dir
     }
 
     if (params.videoFolder) {
-      const res = resolveVideoFiles(params.videoFolder)
+      const res = await resolveVideoFiles(params.videoFolder)
       videos = res.videos.map(v => v.fileName)
       resolvedVideoDir = res.dir
     }

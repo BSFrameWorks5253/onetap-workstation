@@ -977,22 +977,9 @@ class AnyShareRealtimeService {
     const normalizeDateKey = (val: string): string =>
       val.trim().toLowerCase().replace(/\s+/g, ' ');
     const normalizeDateLoose = (val: string): string =>
-      val.trim().toLowerCase().replace(/[\s_]+/g, '').replace(/(0[12])[me]$/i, '$1');
-
-    try {
-      if (typeof localStorage !== 'undefined') {
-        resolvedOutputFolder = (localStorage.getItem('ot_ta_output_folder') || '').trim();
-      }
-      if (!resolvedOutputFolder) {
-        const settingsApi = (window as any).api?.settings;
-        if (settingsApi?.get) {
-          const savedOut = await settingsApi.get('last_output_adder', '');
-          if (typeof savedOut === 'string' && savedOut.trim()) {
-            resolvedOutputFolder = savedOut.trim();
-          }
-        }
-      }
-    } catch {}
+      val.trim().toLowerCase().replace(/[\s_-]+/g, '').replace(/(0[12])[me]$/i, '$1');
+    const normalizeSafarLoose = (val: string): string =>
+      val.trim().toLowerCase().replace(/[\s_-]+/g, ' ').trim();
 
     try {
       const trackerApi = (window as any).api?.taskTracker;
@@ -1031,11 +1018,27 @@ class AnyShareRealtimeService {
         const wantedExact = new Set(requestedFolders.map(normalizeDateKey));
         const wantedLoose = new Set(requestedFolders.map(normalizeDateLoose));
         const targetSafar = safarName.trim().toLowerCase();
+        const targetSafarLoose = normalizeSafarLoose(safarName);
 
         for (const t of tasks) {
-          if (String(t.safarName || '').trim().toLowerCase() === targetSafar) {
+          const taskSafar = String(t.safarName || '').trim().toLowerCase();
+          const taskSafarLoose = normalizeSafarLoose(String(t.safarName || ''));
+          const safarMatches =
+            taskSafar === targetSafar ||
+            taskSafarLoose === targetSafarLoose ||
+            (targetSafarLoose && (taskSafarLoose.includes(targetSafarLoose) || targetSafarLoose.includes(taskSafarLoose)));
+
+          if (safarMatches) {
             const rawDf = String(t.dateFolder || '');
-            const isMatch = wantedExact.has(normalizeDateKey(rawDf)) || wantedLoose.has(normalizeDateLoose(rawDf));
+            const normExact = normalizeDateKey(rawDf);
+            const normLoose = normalizeDateLoose(rawDf);
+            const isMatch =
+              wantedExact.has(normExact) ||
+              wantedLoose.has(normLoose) ||
+              requestedFolders.some(rf => {
+                const rfl = normalizeDateLoose(rf);
+                return rfl && (normLoose.includes(rfl) || rfl.includes(normLoose));
+              });
             if (isMatch) {
               const folderPath = t.workingPath || t.finalPath || t.uploadPath;
               if (folderPath && !batchSources.includes(folderPath)) {
@@ -1060,6 +1063,23 @@ class AnyShareRealtimeService {
           resolvedOutputFolder = String(finalRes.targetPath).trim();
         } else if (finalRes?.finalFolder) {
           resolvedOutputFolder = String(finalRes.finalFolder).trim();
+        }
+      } catch {}
+    }
+
+    if (!resolvedOutputFolder) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          resolvedOutputFolder = (localStorage.getItem('ot_ta_output_folder') || '').trim();
+        }
+        if (!resolvedOutputFolder) {
+          const settingsApi = (window as any).api?.settings;
+          if (settingsApi?.get) {
+            const savedOut = await settingsApi.get('last_output_adder', '');
+            if (typeof savedOut === 'string' && savedOut.trim()) {
+              resolvedOutputFolder = savedOut.trim();
+            }
+          }
         }
       } catch {}
     }

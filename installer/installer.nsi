@@ -8,7 +8,7 @@
 Unicode true
 
 !ifndef VERSION
-  !define VERSION "26.11.46"
+  !define VERSION "26.12.0"
 !endif
 
 !ifndef OUTDIR

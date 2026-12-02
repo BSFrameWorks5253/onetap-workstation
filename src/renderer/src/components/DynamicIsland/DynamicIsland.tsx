@@ -15,6 +15,10 @@ export interface IslandState {
   eta: string
   thumbnailPath: string
   thumbnailDataUrl?: string
+  sourceVideoPath?: string
+  vidDuration?: number
+  introDuration?: number
+  liveFrameDataUrl?: string
   task: string
   outputFolder: string
   lastOutputPath?: string
@@ -55,11 +59,21 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
   const [isDismissed, setIsDismissed] = useState<boolean>(false)
   const [thumbFailed, setThumbFailed] = useState<boolean>(false)
   const [thumbBase64, setThumbBase64] = useState<string | null>(null)
+  const [isDragging, setIsDragging] = useState<boolean>(false)
+  const [floatOffset, setFloatOffset] = useState<{ x: number; y: number }>(() => {
+    try {
+      const saved = localStorage.getItem('ot_island_float_offset')
+      if (saved) return JSON.parse(saved)
+    } catch {}
+    return { x: 0, y: 0 }
+  })
 
   const hoverTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const dissolveTimerRef = useRef<NodeJS.Timeout | null>(null)
   const closeTimerRef = useRef<NodeJS.Timeout | null>(null)
   const ignoringMouseRef = useRef<boolean>(true)
+  const suppressClickRef = useRef<boolean>(false)
+  const isDraggingRef = useRef<boolean>(false)
 
   const setIgnoreMouse = (ignore: boolean) => {
     if (floating || ignoringMouseRef.current === ignore) return
@@ -79,7 +93,7 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
     }
 
     const handleMouseMove = (e: MouseEvent) => {
-      if (isCancelConfirmOpen) {
+      if (isCancelConfirmOpen || isDraggingRef.current) {
         setIgnoreMouse(false)
         return
       }
@@ -108,6 +122,15 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
     setThumbFailed(false)
     setThumbBase64(null)
   }, [state.thumbnailPath])
+
+  useEffect(() => {
+    if (floating) return
+    const api = (window as any).api?.island
+    api?.setExpanded?.(isExpanded)
+    return () => {
+      api?.setExpanded?.(false)
+    }
+  }, [isExpanded, floating])
 
   useEffect(() => {
     if (!floating) {
@@ -230,6 +253,94 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
     }
   }
 
+  const handleDragStart = async (e: React.MouseEvent) => {
+    if (e.button !== 0) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest?.('button, a, input, .pill-center-progress')) return
+
+    const startMouseX = e.screenX
+    const startMouseY = e.screenY
+    const startFloatX = floatOffset.x
+    const startFloatY = floatOffset.y
+    let startWinX = 0
+    let startWinY = 0
+    let latestX = 0
+    let latestY = 0
+    let hasMoved = false
+    let rafPending = false
+
+    const api = (window as any).api?.island
+    if (!floating && api?.getPosition) {
+      try {
+        const pos = await api.getPosition()
+        if (Array.isArray(pos) && pos.length >= 2) {
+          startWinX = pos[0]
+          startWinY = pos[1]
+          latestX = startWinX
+          latestY = startWinY
+        }
+      } catch {}
+    }
+
+    const onMove = (moveEvt: MouseEvent) => {
+      const dx = moveEvt.screenX - startMouseX
+      const dy = moveEvt.screenY - startMouseY
+      if (!hasMoved && Math.hypot(dx, dy) < 4) return
+
+      if (!hasMoved) {
+        hasMoved = true
+        isDraggingRef.current = true
+        suppressClickRef.current = true
+        setIsDragging(true)
+        setIgnoreMouse(false)
+      }
+
+      if (floating) {
+        latestX = startFloatX + dx
+        latestY = startFloatY + dy
+        if (!rafPending) {
+          rafPending = true
+          requestAnimationFrame(() => {
+            rafPending = false
+            setFloatOffset({ x: latestX, y: latestY })
+          })
+        }
+      } else if (api?.setPosition) {
+        latestX = startWinX + dx
+        latestY = startWinY + dy
+        if (!rafPending) {
+          rafPending = true
+          requestAnimationFrame(() => {
+            rafPending = false
+            api.setPosition(latestX, latestY)
+          })
+        }
+      }
+    }
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      if (hasMoved) {
+        isDraggingRef.current = false
+        setIsDragging(false)
+        if (floating) {
+          try {
+            localStorage.setItem('ot_island_float_offset', JSON.stringify({ x: latestX, y: latestY }))
+          } catch {}
+        } else if (api?.savePosition) {
+          api.savePosition(latestX, latestY)
+        }
+        setTimeout(() => {
+          suppressClickRef.current = false
+        }, 60)
+      }
+    }
+
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
   const handleClose = (e?: React.MouseEvent) => {
     if (e) {
       e.stopPropagation()
@@ -287,6 +398,8 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
   }
 
   const thumbUrl = state.thumbnailDataUrl || thumbBase64 || getThumbnailSrc()
+  const isLivePreview = Boolean(state.active && !state.done && state.liveFrameDataUrl)
+  const cardPreviewUrl = isLivePreview ? state.liveFrameDataUrl : thumbUrl
   const remainingCount = Math.max(0, (state.totalVideos || 1) - (state.currentIdx || 1))
 
   if (isDismissed || (floating && !state.active && !state.done)) {
@@ -296,7 +409,8 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
   return (
     <>
       <div
-        className={`dynamic-island-container ${isExpanded ? 'is-expanded' : 'is-compact'} ${state.done ? 'is-done' : ''} ${floating ? 'is-in-app-floating' : ''} ${isDissolving ? 'is-dissolving' : ''}`}
+        className={`dynamic-island-container ${isExpanded ? 'is-expanded' : 'is-compact'} ${state.done ? 'is-done' : ''} ${floating ? 'is-in-app-floating' : ''} ${isDissolving ? 'is-dissolving' : ''} ${isDragging ? 'is-dragging' : ''}`}
+        style={floating && (floatOffset.x !== 0 || floatOffset.y !== 0) ? { marginLeft: `${floatOffset.x}px`, marginTop: `${floatOffset.y}px` } : undefined}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onContextMenu={handleClose}
@@ -305,8 +419,11 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
         {!isExpanded ? (
           <div
             className={`dynamic-island-pill ${isHovered ? 'pill-is-hovered' : ''}`}
-            onClick={() => setIsExpanded(true)}
-            title="Click to expand controls, hover for live preview"
+            onMouseDown={handleDragStart}
+            onClick={() => {
+              if (suppressClickRef.current) return
+              setIsExpanded(true)
+            }}
           >
             <div className="pill-left">
               {/* Mini Title Artwork Thumbnail Preview */}
@@ -420,8 +537,8 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
         ) : (
           /* ── Expanded Island Panel ───────────────────────────────── */
           <div className="dynamic-island-card">
-            {/* Card Header */}
-            <div className="card-header">
+            {/* Card Header (drag handle) */}
+            <div className="card-header" onMouseDown={handleDragStart}>
               <div className="card-header-left">
                 <div className={`card-status-dot ${state.done ? 'dot-done' : state.isPaused ? 'dot-paused' : 'dot-active'}`} />
                 <div className="card-title-group">
@@ -460,14 +577,23 @@ export function DynamicIsland({ floating = false }: { floating?: boolean }): JSX
               </div>
             </div>
 
-            {/* Card Body: Title Thumbnail Preview & Metadata */}
+            {/* Card Body: Live Render Preview / Title Thumbnail & Metadata */}
             <div className="card-body">
-              <div className="card-thumb-preview" title={state.thumbnailPath ? `Title Image: ${state.thumbnailPath.split(/[/\\]/).pop()}` : 'Title Image'}>
-                {thumbUrl && !thumbFailed ? (
+              <div
+                className="card-thumb-preview"
+                title={isLivePreview ? 'Live rendering frame preview' : (state.thumbnailPath ? `Title Image: ${state.thumbnailPath.split(/[/\\]/).pop()}` : 'Title Image')}
+              >
+                {isLivePreview && (
+                  <span className="card-live-badge">
+                    <span className="card-live-dot" />
+                    LIVE
+                  </span>
+                )}
+                {cardPreviewUrl && (!thumbFailed || isLivePreview) ? (
                   <img
-                    src={thumbUrl}
-                    alt="Title Thumbnail Preview"
-                    onError={handleImageError}
+                    src={cardPreviewUrl}
+                    alt={isLivePreview ? 'Live Rendering Preview' : 'Title Thumbnail Preview'}
+                    onError={isLivePreview ? undefined : handleImageError}
                   />
                 ) : (
                   <div className="card-thumb-placeholder">

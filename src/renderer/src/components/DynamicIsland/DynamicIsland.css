@@ -84,10 +84,19 @@ body, html, #root {
   align-items: center;
   justify-content: space-between;
   padding: 0 12px 0 10px;
-  cursor: pointer;
+  cursor: grab;
   pointer-events: auto;
   -webkit-app-region: no-drag;
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.dynamic-island-container.is-dragging .dynamic-island-pill,
+.dynamic-island-container.is-dragging .card-header {
+  cursor: grabbing;
+}
+
+.dynamic-island-card .card-header {
+  cursor: grab;
 }
 
 .dynamic-island-pill:hover {
@@ -475,6 +484,7 @@ body, html, #root {
 
 /* Large Prominent Title Thumbnail Preview (16:9 ratio) */
 .card-thumb-preview {
+  position: relative;
   width: 112px;
   height: 68px;
   border-radius: 8px;
@@ -486,6 +496,38 @@ body, html, #root {
   justify-content: center;
   overflow: hidden;
   flex-shrink: 0;
+}
+
+.card-live-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  border-radius: 9999px;
+  background: rgba(16, 185, 129, 0.9);
+  color: #FFFFFF;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  line-height: 1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.card-live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  animation: livePulse 1.2s ease-in-out infinite;
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }
 
 .card-thumb-preview img {

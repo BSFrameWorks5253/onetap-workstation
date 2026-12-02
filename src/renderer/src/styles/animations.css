@@ -296,18 +296,8 @@
 }
 
 html, body {
-  scroll-behavior: smooth;
-  text-rendering: optimizeLegibility;
-}
-
-.app-shell,
-.page-container,
-.main-content,
-.modal-overlay,
-.welcome-overlay {
-  transform: translateZ(0);
-  backface-visibility: hidden;
-  perspective: 1000px;
+  scroll-behavior: auto;
+  text-rendering: optimizeSpeed;
 }
 
 /* GPU compositing for fast responsive hover feedback */
@@ -321,26 +311,22 @@ html, body {
   will-change: transform;
 }
 
-/* ── Physical Glassmorphism Entrance: Position + Blur(0px -> 20px) ── */
+/* ── Physical Glassmorphism Entrance: Position + Opacity (no animated backdrop-filter) ── */
 @keyframes glassPanelArrival {
   0% {
     opacity: 0;
-    transform: translateY(16px) scale(0.985);
-    backdrop-filter: blur(0px) saturate(100%);
-    -webkit-backdrop-filter: blur(0px) saturate(100%);
+    transform: translateY(12px) scale(0.985);
   }
   100% {
     opacity: 1;
     transform: translateY(0) scale(1);
-    backdrop-filter: blur(20px) saturate(180%);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
   }
 }
 
 .anim-glass-panel,
 .glass-panel-enter {
-  animation: glassPanelArrival 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity, backdrop-filter;
+  animation: glassPanelArrival 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
 }
 
 /* ── Tracking Updates Diagonal 600ms Glint Sheen ── */

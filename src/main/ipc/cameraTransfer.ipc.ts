@@ -335,22 +335,20 @@ export function registerCameraTransferIPC(getWin: WinGetter): void {
   // ── Scan dropped folder for video files ─────────────────────
   ipcMain.handle('cameraTransfer:scanFolder', async (_e, folderPath: string) => {
     try {
-      if (!fs.existsSync(folderPath)) return []
-      const files = fs.readdirSync(folderPath)
-      return files
-        .filter(f => {
-          const ext = path.extname(f).toLowerCase()
-          return VIDEO_EXTS.has(ext)
-        })
-        .map(f => {
+      const files = await fs.promises.readdir(folderPath)
+      const videoFiles = files.filter(f => VIDEO_EXTS.has(path.extname(f).toLowerCase()))
+      const results = await Promise.all(
+        videoFiles.map(async f => {
           const fullPath = path.join(folderPath, f)
-          const stat = fs.statSync(fullPath)
+          const stat = await fs.promises.stat(fullPath)
           return {
             srcPath: fullPath,
             fileName: f,
             size: stat.size
           }
         })
+      )
+      return results
     } catch { return [] }
   })
 }

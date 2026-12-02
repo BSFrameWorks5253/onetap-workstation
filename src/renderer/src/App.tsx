@@ -19,7 +19,7 @@ import WorkstationErrorBoundary from './components/ErrorBoundary/WorkstationErro
 import type { PageKey } from './types'
 import './styles/global.css'
 import './styles/animations.css'
-import zenLogo from './assets/zen_final_nobg.png'
+import zenLogo from './assets/zen_final_nobg.webp'
 
 import { ToastProvider, useToast } from './components/Toast'
 import { CursorProvider } from './cursor'
@@ -167,13 +167,14 @@ function AppInner(): JSX.Element {
     return saved ? parseFloat(saved) : 1.0
   })
 
-  // Apply zoom factor to document body ONLY when welcome screen is not actively mounted
+  // Apply zoom factor to document body ONLY when welcome screen is not actively mounted and zoom != 100%
   useEffect(() => {
-    if (showWelcome) {
-      (document.body.style as any).zoom = '1'
+    if (showWelcome || zoomLevel === 1) {
+      ;(document.body.style as any).zoom = ''
+      if (!showWelcome) localStorage.setItem('ot_zoom_level', '1')
       return
     }
-    (document.body.style as any).zoom = String(zoomLevel)
+    ;(document.body.style as any).zoom = String(zoomLevel)
     localStorage.setItem('ot_zoom_level', String(zoomLevel))
   }, [zoomLevel, showWelcome])
 
@@ -316,6 +317,7 @@ function AppInner(): JSX.Element {
 
   const [systemError, setSystemError] = useState<string | null>(null)
   const [activePage, setActivePage] = useState<PageKey>('adder')
+  const [visitedPages, setVisitedPages] = useState<PageKey[]>(['adder'])
 
   // Listen for batch source from Premiere Pro extension and auto-switch to Title Adder page
   useEffect(() => {
@@ -367,6 +369,13 @@ function AppInner(): JSX.Element {
 
   const navigate = useCallback((page: PageKey | string): void => {
     const target = normalizePageKey(page)
+    if (target !== 'admin') {
+      setVisitedPages(prev => {
+        const filtered = prev.filter(p => p !== target)
+        const next = [...filtered, target]
+        return next.length > 5 ? next.slice(next.length - 5) : next
+      })
+    }
     setActivePage(prev => {
       if (target === prev) return prev
       setPrevPage(prev)
@@ -560,13 +569,17 @@ function AppInner(): JSX.Element {
 
         // Auto update startup check is coordinated via main process triggerSilentStartupCheck
 
-        // 4. Deferred non-blocking background migration for legacy stats
-        setTimeout(async () => {
-          try {
-            const allSettings = (api.settings && typeof api.settings.getAll === 'function')
-              ? await api.settings.getAll()
-              : {}
-            if (!allSettings?.render_stats) return
+        // 4. Deferred one-time background migration for legacy stats
+        if (localStorage.getItem('ot_stats_migrated_v2') !== 'true') {
+          setTimeout(async () => {
+            try {
+              const allSettings = (api.settings && typeof api.settings.getAll === 'function')
+                ? await api.settings.getAll()
+                : {}
+              if (!allSettings?.render_stats) {
+                localStorage.setItem('ot_stats_migrated_v2', 'true')
+                return
+              }
             let loadedRecords: any[] = typeof allSettings.render_stats === 'string'
               ? JSON.parse(allSettings.render_stats)
               : allSettings.render_stats as any[]
@@ -656,10 +669,12 @@ function AppInner(): JSX.Element {
                 api.statsDb.insertRecords(loadedRecords).catch(() => { })
               }
             }
+            localStorage.setItem('ot_stats_migrated_v2', 'true')
           } catch (migrationErr) {
             console.warn('[App] Deferred migration warning:', migrationErr)
           }
-        }, 1500)
+        }, 2500)
+        }
       } catch (e) {
         console.error('Initialization error:', e)
         setSetupDone(true)
@@ -688,7 +703,11 @@ function AppInner(): JSX.Element {
       setAdderJob(prev => ({ ...prev, running: true, total: d.total, done: 0, progress: 0 }))
     }
 
+    let lastProgressTick = 0
     const handleProgress = (d: { percent: number; status: string; fps?: string; speed?: string }) => {
+      const now = Date.now()
+      if (now - lastProgressTick < 120 && (d.percent ?? 0) < 100) return
+      lastProgressTick = now
       setAdderJob(prev => {
         let etaStr = 'Calculating...'
         if (prev.running && d.percent > 1) {
@@ -718,7 +737,7 @@ function AppInner(): JSX.Element {
       setAdderJob(prev => ({ ...prev, done: d.done }))
     }
 
-    const handleDone = (d: { success: boolean; done?: number; total?: number }) => {
+    const handleDone = (d: { success: boolean; done?: number; total?: number; outputFolder?: string; cancelled?: boolean }) => {
       setAdderJob(prev => ({
         ...prev,
         running: false,
@@ -727,6 +746,21 @@ function AppInner(): JSX.Element {
         total: d.total ?? prev.total,
         status: d.success ? 'Success' : 'Aborted'
       }))
+
+      if (d.success && !d.cancelled && (d.done ?? 0) > 0) {
+        try { playSuccess() } catch {}
+        showToast({
+          title: '🎬 Render Complete!',
+          message: `Successfully rendered ${d.done} of ${d.total ?? d.done} video${(d.done ?? 0) === 1 ? '' : 's'}.`,
+          type: 'success',
+          action: d.outputFolder
+            ? {
+                label: 'Open Folder',
+                onClick: () => api.shell?.openFolder?.(d.outputFolder!)
+              }
+            : undefined
+        })
+      }
     }
 
     const unsubFound = api.titleAdder.onFound(handleFound)
@@ -751,7 +785,11 @@ function AppInner(): JSX.Element {
       setSyncJob(prev => ({ ...prev, running: true, total: d.total, done: 0, progress: 0 }))
     }
 
+    let lastSyncProgressTick = 0
     const handleProgress = (d: { percent: number; speedMBs?: string; done?: number }) => {
+      const now = Date.now()
+      if (now - lastSyncProgressTick < 120 && (d.percent ?? 0) < 100) return
+      lastSyncProgressTick = now
       setSyncJob(prev => ({
         ...prev,
         running: true,
@@ -1172,18 +1210,41 @@ function AppInner(): JSX.Element {
           />
 
           <div style={{ flex: 1, overflow: 'hidden', position: 'relative' }}>
-            <Suspense fallback={<PageLoader pageKey={activePage} />}>
+            {visitedPages.map((visitedKey) => {
+              const PageComponent = PAGE_COMPONENTS[visitedKey] || PAGE_COMPONENTS[normalizePageKey(visitedKey)] || PAGE_COMPONENTS['adder'] || (TitleAdder as any)
+              const isActive = activePage === visitedKey
+              return (
+                <div
+                  key={visitedKey}
+                  className={isActive ? `page-wrapper page-enter-${pageTransition}` : 'page-wrapper'}
+                  data-page={visitedKey}
+                  aria-hidden={!isActive}
+                  style={{
+                    height: '100%',
+                    overflow: 'hidden auto',
+                    display: isActive ? 'block' : 'none'
+                  }}
+                >
+                  <Suspense fallback={<PageLoader pageKey={visitedKey} />}>
+                    <WorkstationErrorBoundary pageKey={visitedKey}>
+                      <PageComponent />
+                    </WorkstationErrorBoundary>
+                  </Suspense>
+                </div>
+              )
+            })}
+            {activePage === 'admin' && (
               <div
-                key={pageKey}
+                key={`admin-${pageKey}`}
                 className={`page-wrapper page-enter-${pageTransition}`}
-                data-page={activePage}
+                data-page="admin"
                 style={{ height: '100%', overflow: 'hidden auto' }}
               >
-                <WorkstationErrorBoundary pageKey={activePage}>
+                <WorkstationErrorBoundary pageKey="admin">
                   <ActivePage />
                 </WorkstationErrorBoundary>
               </div>
-            </Suspense>
+            )}
 
             {/* Subtle page watermark logo imprint */}
             {activePage !== 'dashboard' && activePage !== 'admin' && (

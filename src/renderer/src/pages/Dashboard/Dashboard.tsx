@@ -6,7 +6,7 @@ import { PageIcon } from '../../components/PageIcon'
 import HardwareMonitor from '../../components/HardwareMonitor'
 import { useTheme } from '../../theme/ThemeContext'
 import './Dashboard.css'
-import zenLogo from '../../assets/zen_final_nobg.png'
+import zenLogo from '../../assets/zen_final_nobg.webp'
 
 
 

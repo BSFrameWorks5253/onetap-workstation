@@ -19,58 +19,65 @@ interface JunkItem {
   size: number
 }
 
-function getDirSize(dir: string): number {
+async function getDirSize(dir: string): Promise<number> {
   let size = 0
   try {
-    const files = fs.readdirSync(dir)
-    for (const file of files) {
-      const fullPath = path.join(dir, file)
-      const stat = fs.statSync(fullPath)
-      if (stat.isDirectory()) size += getDirSize(fullPath)
-      else size += stat.size
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        size += await getDirSize(fullPath)
+      } else {
+        try {
+          const stat = await fs.promises.stat(fullPath)
+          size += stat.size
+        } catch { /* ignore */ }
+      }
     }
   } catch { /* ignore errors */ }
   return size
 }
 
 export function registerCleanupIPC(): void {
-  ipcMain.handle('cleanup:scan', (_e, rootPath: string) => {
-    if (!rootPath || !fs.existsSync(rootPath)) return []
+  ipcMain.handle('cleanup:scan', async (_e, rootPath: string) => {
+    if (!rootPath) return []
+    try {
+      await fs.promises.access(rootPath)
+    } catch {
+      return []
+    }
     
     const junk: JunkItem[] = []
-    function findJunk(dir: string, depth = 0) {
+    async function findJunk(dir: string, depth = 0): Promise<void> {
       if (depth > 4) return // prevent deep recursion
       try {
-        const entries = fs.readdirSync(dir, { withFileTypes: true })
+        const entries = await fs.promises.readdir(dir, { withFileTypes: true })
         for (const entry of entries) {
+          if (!entry.isDirectory()) continue
           const fullPath = path.join(dir, entry.name)
-          if (entry.isDirectory()) {
-            if (JUNK_FOLDERS.includes(entry.name)) {
-              junk.push({
-                name: entry.name,
-                path: fullPath,
-                size: getDirSize(fullPath)
-              })
-            } else {
-              findJunk(fullPath, depth + 1)
-            }
+          if (JUNK_FOLDERS.includes(entry.name)) {
+            junk.push({
+              name: entry.name,
+              path: fullPath,
+              size: await getDirSize(fullPath)
+            })
+          } else {
+            await findJunk(fullPath, depth + 1)
           }
         }
       } catch { /* skip */ }
     }
     
-    findJunk(rootPath)
+    await findJunk(rootPath)
     return junk
   })
 
-  ipcMain.handle('cleanup:delete', (_e, paths: string[]) => {
+  ipcMain.handle('cleanup:delete', async (_e, paths: string[]) => {
     let count = 0
     for (const p of paths) {
       try {
-        if (fs.existsSync(p)) {
-          fs.rmSync(p, { recursive: true, force: true })
-          count++
-        }
+        await fs.promises.rm(p, { recursive: true, force: true })
+        count++
       } catch (e) {
         console.error('Delete error:', e)
       }

@@ -59,7 +59,6 @@ import { registerUpdateIPC, triggerSilentStartupCheck, getWorkstationVersion } f
 import { registerPdfIPC } from './ipc/pdf.ipc'
 import { registerViewerIPC } from './ipc/viewer.ipc'
 import { registerCameraTransferIPC } from './ipc/cameraTransfer.ipc'
-import * as XLSX from 'xlsx'
 import { registerPrprojIPC, discoverSubfolderVideosWithFoldersNode } from './ipc/prproj.ipc'
 import { registerVideoTransferIPC } from './ipc/videoTransfer.ipc'
 import { registerPVSeparatorIPC } from './ipc/pvSeparator.ipc'
@@ -689,10 +688,12 @@ function createWindow(): void {
     } catch {}
   }
 
-  // Log renderer console messages to main process terminal for easier debugging
-  mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
-    console.log(`[Renderer Console - Level ${level}] ${message} (at ${sourceId}:${line})`)
-  })
+  // Log renderer console messages to main process terminal in dev mode only
+  if (is.dev) {
+    mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+      console.log(`[Renderer Console - Level ${level}] ${message} (at ${sourceId}:${line})`)
+    })
+  }
 
   // Graceful show after paint — close splash immediately once main window is ready
   mainWindow.once('ready-to-show', () => {
@@ -871,7 +872,7 @@ app.whenReady().then(() => {
   try { app.setVersion(getWorkstationVersion()) } catch {}
   // Set app id for windows taskbar grouping
   app.setAppUserModelId('com.bsframework.onetap')
-  ensureWindowsAppUserModelId()
+  setTimeout(() => ensureWindowsAppUserModelId(), 3000)
 
   // Eagerly warm the GPU encoder cache so it never blocks on first render job
   warmEncoderCache()
@@ -1125,9 +1126,8 @@ app.whenReady().then(() => {
   // Initialise settings before anything else
   initSettings()
 
-  // Initialize and start folder watcher
+  // Initialize folder watcher (defer directory scan until after window creation)
   initWatcher(() => mainWindow)
-  startWatcher()
 
   // Register all IPC handlers
   registerSettingsIPC()
@@ -1169,6 +1169,7 @@ app.whenReady().then(() => {
 
   createWindow()
   initDynamicIsland(() => mainWindow)
+  setTimeout(() => startWatcher(), 2000)
   startDriveWatcherDaemon(() => mainWindow)
   initAnyShareBridge(mainWindow)
   initStatsSyncDaemon()
@@ -1649,7 +1650,8 @@ function normalizeFolderPath(folderPath: any): string {
               }
             } else if (targetManifest.toLowerCase().endsWith('.xlsx')) {
               try {
-                // XLSX is imported at top level
+                // Lazy-load XLSX only when an .xlsx manifest is actually requested
+                const XLSX = require('xlsx')
                 const wb = XLSX.readFile(targetManifest)
                 const sheetName = wb.SheetNames[0]
                 const sheet = wb.Sheets[sheetName]

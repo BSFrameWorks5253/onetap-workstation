@@ -802,35 +802,63 @@ class SafarRepository private constructor(private val appContext: Context?) {
         realtimeClient.sendBroadcast("realtime:anyshare_realtime_nexus", "ping_workstation", JSONObject())
     }
 
-    fun generateWhatsAppBriefingText(campaign: SafarCampaign): String = buildString {
+    fun getSentBriefingDates(safarName: String): Set<String> {
+        val prefs = context?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return emptySet()
+        return prefs.getStringSet(safarName.trim().lowercase(), emptySet()) ?: emptySet()
+    }
+
+    fun markBriefingDatesSent(campaign: SafarCampaign) {
+        val prefs = context?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return
+        val existing = getSentBriefingDates(campaign.name).toMutableSet()
+        campaign.tasks.filter { it.isVideoDelivered }.forEach { existing.add(it.title) }
+        prefs.edit().putStringSet(campaign.name.trim().lowercase(), existing).apply()
+    }
+
+    fun resetBriefingSentDates(safarName: String) {
+        val prefs = context?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return
+        prefs.edit().remove(safarName.trim().lowercase()).apply()
+    }
+
+    fun generateWhatsAppBriefingText(campaign: SafarCampaign, excludeSentUploaded: Boolean = true): String = buildString {
+        val sentSet = if (excludeSentUploaded) getSentBriefingDates(campaign.name) else emptySet()
+        val included = campaign.tasks.filter { !(it.isVideoDelivered && it.title in sentSet) }
+        val excludedCount = campaign.tasks.size - included.size
         val totalDays = campaign.tasks.size
         val videoDelivered = campaign.deliveredVideosCount
         val pct = campaign.overallPercentage
-        append("📋 *ONE TAP STUDIO | SAFAR EXECUTIVE BRIEFING*\n━━━━━━━━━━━━━━━━━━━━\n")
-        append("📍 *Safar:* ${campaign.name}\n")
-        if (campaign.location.isNotBlank()) append("🌐 *City:* ${campaign.location}\n")
+        val filled = (pct / 10).coerceIn(0, 10)
+        val bar = "▓".repeat(filled) + "░".repeat(10 - filled)
+
+        append("*ONE TAP STUDIO · SAFAR BRIEFING*\n")
+        append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+        append("📍 *Safar:* ${campaign.name}")
+        if (campaign.location.isNotBlank()) append(" (${campaign.location})")
         append("\n")
-        if (campaign.is100PercentDone) {
-            append("🏆 *MILESTONE REACHED: 100% FULLY DELIVERED!*\n\n")
+        append("📊 *Progress:* $bar *$pct%* ($videoDelivered/$totalDays Days)")
+        if (campaign.is100PercentDone) append(" · 🏆 COMPLETE")
+        append("\n")
+        append("🎬 *Videos:* $videoDelivered/$totalDays  ·  📸 *Photos:* ${campaign.deliveredPhotosCount}/$totalDays (${campaign.photoUploadPercentage}%)\n\n")
+
+        append("📅 *INCLUDED DATES (${included.size})*\n")
+        if (included.isEmpty()) {
+            append("   _All uploaded dates were already sent previously._\n")
         } else {
-            val filled = (pct / 10).coerceIn(0, 10)
-            append("📊 *Video Delivery:* *$pct%*\n`[${"█".repeat(filled)}${"░".repeat(10 - filled)}]`\n\n")
-        }
-        append("🎬 *Video Pipeline:* $videoDelivered/$totalDays Delivered\n")
-        append("📸 *Photo Tracker:* ${campaign.deliveredPhotosCount}/$totalDays Uploaded (${campaign.photoUploadPercentage}%)\n\n")
-        append("🗓️ *Date-by-Date Status:*\n")
-        campaign.tasks.forEachIndexed { i, t ->
-            val icon = when (t.stage) {
-                Stage.ALJAMEA_DONE -> "🏛️"
-                Stage.UPLOADED -> "✅"
-                Stage.UPLOAD_PENDING -> "⏳"
-                Stage.IN_PROGRESS -> "⚙️"
-                Stage.EDITING_PENDING -> "📝"
+            included.forEach { t ->
+                val icon = when (t.stage) {
+                    Stage.ALJAMEA_DONE -> "✅"
+                    Stage.UPLOADED -> "☁️"
+                    Stage.UPLOAD_PENDING -> "🚀"
+                    Stage.IN_PROGRESS -> "🎬"
+                    Stage.EDITING_PENDING -> "⏳"
+                }
+                val pBadge = if (t.isPhotosDelivered) "📸✓" else "📸 ${t.photoStage.title}"
+                append("   $icon *${t.displayTitle}* — ${t.stage.title} ($pBadge)\n")
             }
-            val pBadge = if (t.isPhotosDelivered) "📸✓" else "📸(${t.photoStage.title})"
-            append("${i + 1}. $icon *${t.displayTitle}* [${t.stage.title}] — $pBadge\n")
         }
-        append("\n━━━━━━━━━━━━━━━━━━━━\n⚡ *One Tap Studio Tracker* • _Real-time Cloud Sync_")
+        if (excludedCount > 0) {
+            append("\n🗂️ _$excludedCount previously sent uploaded date(s) omitted_\n")
+        }
+        append("\n_Generated via One Tap Studio Tracker_")
     }
 
     companion object {

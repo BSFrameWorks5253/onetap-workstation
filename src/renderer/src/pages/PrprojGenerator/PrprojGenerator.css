@@ -36,7 +36,7 @@
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
   position: relative;
   overflow: hidden;
-  backdrop-filter: blur(20px);
+  backdrop-filter: var(--glass-blur);
 }
 
 .prproj-header::before {
@@ -648,7 +648,7 @@
   border-radius: 20px;
   padding: 28px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4), 0 0 30px rgba(139, 92, 246, 0.2);
-  backdrop-filter: blur(24px);
+  backdrop-filter: var(--glass-blur);
   position: relative;
   overflow: hidden;
   display: flex;

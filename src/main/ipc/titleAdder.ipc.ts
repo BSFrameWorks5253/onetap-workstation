@@ -2071,6 +2071,8 @@ export function registerTitleAdderIPC(getWin: WinGetter): void {
         nextVideoName: currentNextVideoName,
         task: `Rendering ${path.basename(videoPath)}`,
         thumbnailPath: activeThumbnail,
+        sourceVideoPath: videoPath,
+        liveFrameDataUrl: '',
         outputFolder: targetOut
       })
 
@@ -2459,6 +2461,9 @@ export function registerTitleAdderIPC(getWin: WinGetter): void {
               currentIdx: done + 1,
               totalVideos: videos.length,
               thumbnailPath: activeThumbnail,
+              sourceVideoPath: videoPath,
+              vidDuration: info.duration,
+              introDuration: finalSkipFront ? 0 : params.duration,
               outputFolder: targetOut,
               lastOutputPath: outputPath,
               task: `Rendering subtitle typography for ${path.basename(videoPath)}`

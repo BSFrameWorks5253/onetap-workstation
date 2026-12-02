@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import './WelcomeScreen.css'
-import islamicPattern from '../../assets/islamic_pattern_enhanced.png'
+import islamicPattern from '../../assets/islamic_pattern_enhanced.webp'
 import { OntoLoader, AstralPreloader, WalbiIntroLoader, SpasojeLoader, MobilePulseLoader } from '../Loaders'
 
 interface WelcomeScreenProps {
