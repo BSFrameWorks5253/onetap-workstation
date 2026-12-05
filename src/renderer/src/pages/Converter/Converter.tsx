@@ -61,6 +61,7 @@ export default function Converter(): JSX.Element {
   const [renameCollapsed, setRenameCollapsed] = useState(false)
   const [folderImages, setFolderImages] = useState<string[]>([])
   const [folderVideos, setFolderVideos] = useState<string[]>([])
+  const [omittedVideos, setOmittedVideos] = useState<Set<string>>(() => new Set())
   const [filesLoading, setFilesLoading] = useState(false)
 
   // Persistent stats states
@@ -304,7 +305,11 @@ export default function Converter(): JSX.Element {
         })
 
         try {
-          const res = await api.converter.rename({ jpegFolder: jFolder, videoFolder: vFolder })
+          const res = await api.converter.rename({
+        jpegFolder: jFolder,
+        videoFolder: vFolder,
+        excludedVideos: Array.from(omittedVideos)
+      })
           if (res?.error) {
             errors.push(`Batch #${i + 1} (${pair.batchName}): ${res.error}`)
           } else {
@@ -445,7 +450,11 @@ export default function Converter(): JSX.Element {
     setRenameResult(null)
     setUndoResult(null)
     try {
-      const res = await api.converter.rename({ jpegFolder: jFolder, videoFolder: vFolder })
+      const res = await api.converter.rename({
+        jpegFolder: jFolder,
+        videoFolder: vFolder,
+        excludedVideos: Array.from(omittedVideos)
+      })
       setRenameResult(res)
       setCanUndo(true)
 
@@ -542,14 +551,15 @@ export default function Converter(): JSX.Element {
     }
   }
 
+  const activeFolderVideos = folderVideos.filter(v => !omittedVideos.has(v))
   const hasFiles = folderImages.length > 0 || folderVideos.length > 0
-  const countsMatch = folderImages.length > 0 && folderImages.length === folderVideos.length
-  const countsMismatch = hasFiles && folderImages.length !== folderVideos.length
+  const countsMatch = folderImages.length > 0 && folderImages.length === activeFolderVideos.length
+  const countsMismatch = hasFiles && folderImages.length !== activeFolderVideos.length
   const countBadgeClass = `cv-files-count ${countsMatch ? 'cv-files-count--match' : countsMismatch ? 'cv-files-count--mismatch' : ''}`
   const countTitle = countsMatch
-    ? `✔ Match: ${folderImages.length} image(s) and ${folderVideos.length} video(s)`
+    ? `✔ Match: ${folderImages.length} image(s) and ${activeFolderVideos.length} active video(s)`
     : countsMismatch
-    ? `⚠ Mismatch: ${folderImages.length} image(s) vs ${folderVideos.length} video(s)`
+    ? `⚠ Mismatch: ${folderImages.length} image(s) vs ${activeFolderVideos.length} active video(s)`
     : 'No files detected'
 
   return (
@@ -860,7 +870,25 @@ export default function Converter(): JSX.Element {
                     <div className="cv-files-panel-label" style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                       <PageIcon pageKey="adder" size={14} color="#8B5CF6" />
                       Videos in Destination&nbsp;
-                      <span className={countBadgeClass} title={countTitle}>{folderVideos.length}</span>
+                      <span className={countBadgeClass} title={countTitle}>{activeFolderVideos.length}</span>
+                      {omittedVideos.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setOmittedVideos(new Set())}
+                          style={{
+                            marginLeft: 'auto',
+                            background: 'transparent',
+                            border: '1px solid var(--border)',
+                            borderRadius: '6px',
+                            padding: '1px 7px',
+                            fontSize: '10px',
+                            color: 'var(--text-secondary)',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Reset {omittedVideos.size} omitted
+                        </button>
+                      )}
                     </div>
                     <div className="cv-files-list">
                       {filesLoading ? (
@@ -870,12 +898,44 @@ export default function Converter(): JSX.Element {
                           {videoFolder ? 'No videos found' : 'No destination folder selected'}
                         </span>
                       ) : (
-                        folderVideos.map(f => (
-                          <div key={f} className="cv-files-item cv-files-item--video">
-                            <span className="cv-files-icon"><PageIcon pageKey="adder" size={14} color="#8B5CF6" /></span>
-                            <span className="cv-files-name" title={f}>{f}</span>
-                          </div>
-                        ))
+                        folderVideos.map(f => {
+                          const isOmitted = omittedVideos.has(f)
+                          return (
+                            <div
+                              key={f}
+                              className="cv-files-item cv-files-item--video"
+                              style={isOmitted ? { opacity: 0.45, textDecoration: 'line-through' } : undefined}
+                            >
+                              <span className="cv-files-icon"><PageIcon pageKey="adder" size={14} color="#8B5CF6" /></span>
+                              <span className="cv-files-name" title={f} style={{ flex: 1 }}>{f}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOmittedVideos(prev => {
+                                    const next = new Set(prev)
+                                    if (next.has(f)) next.delete(f)
+                                    else next.add(f)
+                                    return next
+                                  })
+                                }}
+                                title={isOmitted ? 'Include this video in screenshot tagging' : 'Omit this video from screenshot tagging'}
+                                style={{
+                                  background: isOmitted ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.12)',
+                                  color: isOmitted ? '#10b981' : '#ef4444',
+                                  border: `1px solid ${isOmitted ? 'rgba(16, 185, 129, 0.35)' : 'rgba(239, 68, 68, 0.3)'}`,
+                                  borderRadius: '6px',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  padding: '2px 7px',
+                                  cursor: 'pointer',
+                                  flexShrink: 0
+                                }}
+                              >
+                                {isOmitted ? '↺ Include' : '✕ Omit'}
+                              </button>
+                            </div>
+                          )
+                        })
                       )}
                     </div>
                   </div>

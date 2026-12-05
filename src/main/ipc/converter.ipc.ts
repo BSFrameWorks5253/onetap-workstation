@@ -285,6 +285,7 @@ export function registerConverterIPC(getWin: WinGetter): void {
   ipcMain.handle('converter:rename', async (_e, params: {
     jpegFolder: string
     videoFolder: string
+    excludedVideos?: string[]
   }) => {
     const rawJpeg = cleanPath(params.jpegFolder)
     const rawVideo = cleanPath(params.videoFolder)
@@ -324,6 +325,15 @@ export function registerConverterIPC(getWin: WinGetter): void {
       resolveImageFiles(rawJpeg),
       resolveVideoFiles(rawVideo)
     ])
+
+    const excludedSet = new Set(
+      (params.excludedVideos || []).map(v => path.basename(String(v || '')).trim().toLowerCase()).filter(Boolean)
+    )
+    if (excludedSet.size > 0) {
+      resolvedVideo.videos = resolvedVideo.videos.filter(
+        v => !excludedSet.has(v.fileName.trim().toLowerCase()) && !excludedSet.has(v.fullPath.trim().toLowerCase())
+      )
+    }
 
     if (resolvedVideo.videos.length === 0) {
       return {

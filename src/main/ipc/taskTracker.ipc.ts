@@ -434,7 +434,7 @@ export function startDriveSentinel(): void {
         }
       }
     }
-  }, 3000)
+  }, 12000)
 }
 
 // ── Title Adder ➔ Task Tracker Bridge Helper ──────────────────
@@ -1772,6 +1772,21 @@ function scanSingleWorkspace(
         status = 'editing_pending'
       }
 
+      // Check for DVD subfolder and list DVD videos for mobile Remote Batch Render breakdown
+      let hasDvd = false
+      let dvdVideos: string[] = []
+      try {
+        const dvdDirCand = [path.join(dateFolderPath, 'DVD'), path.join(dateFolderPath, 'dvd')]
+          .find(d => fs.existsSync(d) && fs.statSync(d).isDirectory())
+        if (dvdDirCand) {
+          hasDvd = true
+          dvdVideos = fs.readdirSync(dvdDirCand, { withFileTypes: true })
+            .filter(ent => ent.isFile() && VIDEO_EXTS.has(path.extname(ent.name).toLowerCase()))
+            .map(ent => ent.name)
+            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
+        }
+      } catch {}
+
       const task: TaskRecord = {
         safarName: safarFolderName,
         dateFolder: dateFolderName,
@@ -1793,6 +1808,9 @@ function scanSingleWorkspace(
           hasAutoSave: prInfo.hasAutoSave,
           isRendered: isRenderedInFinal,
           driveLabel: workingDriveLabel,
+          hasDvd,
+          dvdVideoCount: dvdVideos.length,
+          dvdVideos: dvdVideos.slice(0, 60),
           eventCounts
         }
       }

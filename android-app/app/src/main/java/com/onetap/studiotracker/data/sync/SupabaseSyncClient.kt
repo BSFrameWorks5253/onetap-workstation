@@ -106,6 +106,80 @@ class SupabaseSyncClient(
         }
     }
 
+    private val lanClient = OkHttpClient.Builder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .writeTimeout(4, TimeUnit.SECONDS)
+        .build()
+
+    @Volatile
+    private var lastWorkingLanIp: String? = null
+
+    private fun orderedCandidates(ips: List<String>): List<String> {
+        val clean = ips.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cached = lastWorkingLanIp
+        return if (cached != null && cached in clean) listOf(cached) + clean.filterNot { it == cached } else clean
+    }
+
+    suspend fun fetchWifiSnapshot(ips: List<String>, port: Int, token: String): Result<RemoteSnapshotPayload?> = withContext(Dispatchers.IO) {
+        if (ips.isEmpty() || token.isBlank()) return@withContext Result.failure(Exception("No LAN info"))
+        for (ip in orderedCandidates(ips)) {
+            try {
+                val url = "http://$ip:$port/api/wifi-sync/snapshot?token=$token"
+                val request = Request.Builder().url(url).get().build()
+                val response = lanClient.newCall(request).execute()
+                if (response.isSuccessful) {
+                    val body = response.body?.string() ?: continue
+                    val root = JSONObject(body)
+                    val snapObj = root.optJSONObject("snapshot") ?: continue
+                    lastWorkingLanIp = ip
+                    return@withContext Result.success(json.decodeFromString<RemoteSnapshotPayload>(snapObj.toString()))
+                }
+            } catch (_: Throwable) {}
+        }
+        Result.failure(Exception("LAN unreachable"))
+    }
+
+    suspend fun pushWifiSnapshot(ips: List<String>, port: Int, token: String, payload: RemoteSnapshotPayload): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (ips.isEmpty() || token.isBlank()) return@withContext Result.failure(Exception("No LAN info"))
+        val bodyStr = JSONObject().put("snapshot", JSONObject(json.encodeToString(payload))).toString()
+        for (ip in orderedCandidates(ips)) {
+            try {
+                val url = "http://$ip:$port/api/wifi-sync/snapshot?token=$token"
+                val request = Request.Builder()
+                    .url(url)
+                    .post(bodyStr.toRequestBody("application/json".toMediaType()))
+                    .build()
+                val response = lanClient.newCall(request).execute()
+                if (response.isSuccessful) {
+                    lastWorkingLanIp = ip
+                    return@withContext Result.success(true)
+                }
+            } catch (_: Throwable) {}
+        }
+        Result.failure(Exception("LAN unreachable"))
+    }
+
+    suspend fun sendWifiRenderCommand(ips: List<String>, port: Int, token: String, payloadJson: JSONObject): Result<Boolean> = withContext(Dispatchers.IO) {
+        if (ips.isEmpty() || token.isBlank()) return@withContext Result.failure(Exception("No LAN info"))
+        val bodyStr = payloadJson.toString()
+        for (ip in orderedCandidates(ips)) {
+            try {
+                val url = "http://$ip:$port/api/wifi-sync/render?token=$token"
+                val request = Request.Builder()
+                    .url(url)
+                    .post(bodyStr.toRequestBody("application/json".toMediaType()))
+                    .build()
+                val response = lanClient.newCall(request).execute()
+                if (response.isSuccessful) {
+                    lastWorkingLanIp = ip
+                    return@withContext Result.success(true)
+                }
+            } catch (_: Throwable) {}
+        }
+        Result.failure(Exception("LAN unreachable"))
+    }
+
     companion object {
         const val DEFAULT_URL = "https://dubscvthmkgkeiqdladp.supabase.co"
         const val DEFAULT_KEY = "sb_publishable_kYApNvq2_6HAfNwJb8hW1g_7iLMSVyk"

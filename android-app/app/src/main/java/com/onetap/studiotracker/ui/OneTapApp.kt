@@ -116,9 +116,7 @@ fun OneTapApp() {
                         composable(Screen.Kanban.route) { KanbanScreen() }
                         composable(Screen.PhotoTracker.route) { PhotoTrackerScreen() }
                         composable(Screen.Render.route) {
-                            RenderBatchScreen(
-                                onOpenLaptopRemote = { navController.navigate(Screen.Remote.route) { launchSingleTop = true } }
-                            )
+                            RenderBatchScreen()
                         }
                         composable(Screen.Editors.route) { EditorsScreen() }
                         composable(Screen.Analytics.route) { StudioAnalyticsScreen() }

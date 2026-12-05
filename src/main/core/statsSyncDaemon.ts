@@ -100,39 +100,149 @@ export async function syncStatsToCloud(reason: string): Promise<boolean> {
     const tasks = data?.tasks || []
     const safars = data?.safars || []
 
-    const cleanSafars = safars.map((s) => ({
-      safarName: s.name,
-      safarYear: s.year,
-      totalDays: s.totalDays,
-      isArchived: Boolean(s.isArchived),
-      isDone: Boolean(s.isDone),
-      updatedAt: new Date().toISOString()
-    }))
+    // Guard: Never overwrite the shared cloud snapshot with an empty local scan
+    // (e.g., when external Safar drives are disconnected or unconfigured).
+    if (tasks.length === 0 && safars.length === 0) {
+      console.warn('[StatsSyncDaemon] Empty Safar scan skipped; retaining existing cloud snapshot.')
+      return false
+    }
 
-    const cleanTasks = tasks.map((t: any) => ({
-      id: `${t.safarName}_${t.dateFolder}`.replace(/[^\w-]/g, '_'),
-      safarName: t.safarName,
-      dateFolder: t.dateFolder,
-      hijriDate: t.hijriDate || '',
-      stage: t.status || 'editing_pending',
-      dueDate: t.dueDate || '',
-      editorName: t.editorName || '',
-      photoStage: t.photoStage || undefined,
-      photoEditorName: t.photoEditorName || undefined,
-      photoUploaded: Boolean(t.photoUploaded),
-      renderDuration: typeof t.renderDuration === 'number' ? t.renderDuration : undefined,
-      renderVideoCount: typeof t.renderVideoCount === 'number' ? t.renderVideoCount : undefined,
-      renderSizeBytes: typeof t.renderSizeBytes === 'number' ? t.renderSizeBytes : undefined,
-      prprojModifiedAt: typeof t.prprojModifiedAt === 'number' ? t.prprojModifiedAt : undefined,
-      renderedAt: typeof t.renderedAt === 'number' ? t.renderedAt : undefined,
-      updatedAt: new Date().toISOString()
-    }))
+    // Fetch existing cloud snapshot so we merge instead of wiping out other workstations,
+    // mobile stage progress, stageOverrides, or deleted lists.
+    let priorTasksMap = new Map<string, any>()
+    let priorSafarsMap = new Map<string, any>()
+    let priorOverrides: Record<string, any> = {}
+    let priorDeletedSafars = new Set<string>()
+    let priorDeletedTasks = new Set<string>()
+    let priorActiveSafar: string | null = null
+
+    try {
+      const { data: existingRow } = await client
+        .from('safar_tracker_snapshots')
+        .select('snapshot')
+        .eq('id', 'primary')
+        .maybeSingle()
+
+      const existingSnap = (existingRow as any)?.snapshot
+      if (existingSnap && typeof existingSnap === 'object') {
+        if (Array.isArray(existingSnap.tasks)) {
+          for (const row of existingSnap.tasks) {
+            const key = row.id || `${row.safarName}::${row.dateFolder}`
+            priorTasksMap.set(key, row)
+          }
+        }
+        if (Array.isArray(existingSnap.safars)) {
+          for (const s of existingSnap.safars) {
+            if (s?.safarName) priorSafarsMap.set(s.safarName, s)
+          }
+        }
+        if (existingSnap.stageOverrides && typeof existingSnap.stageOverrides === 'object') {
+          priorOverrides = existingSnap.stageOverrides
+        }
+        if (Array.isArray(existingSnap.deletedSafars)) {
+          priorDeletedSafars = new Set(existingSnap.deletedSafars.map((s: any) => String(s).trim().toLowerCase()))
+        }
+        if (Array.isArray(existingSnap.deletedTasks)) {
+          priorDeletedTasks = new Set(existingSnap.deletedTasks.map((t: any) => String(t).trim().toLowerCase()))
+        }
+        if (typeof existingSnap.activeSafar === 'string' && existingSnap.activeSafar.trim()) {
+          priorActiveSafar = existingSnap.activeSafar
+        }
+      }
+    } catch (fetchErr: any) {
+      console.warn('[StatsSyncDaemon] Could not fetch prior cloud snapshot; aborting upsert to avoid data loss:', fetchErr?.message || fetchErr)
+      return false
+    }
+
+    const nowIso = new Date().toISOString()
+    const scannedSafarNames = new Set(safars.map((s) => String(s.name || '').trim()).filter(Boolean))
+
+    const cleanSafars = safars
+      .filter((s) => s.name && !priorDeletedSafars.has(String(s.name).trim().toLowerCase()))
+      .map((s) => {
+        const prev = priorSafarsMap.get(s.name)
+        return {
+          ...(prev || {}),
+          safarName: s.name,
+          safarYear: s.year,
+          totalDays: s.totalDays,
+          isArchived: typeof prev?.isArchived === 'boolean' ? prev.isArchived : Boolean(s.isArchived),
+          isDone: typeof prev?.isDone === 'boolean' ? prev.isDone : Boolean(s.isDone),
+          updatedAt: nowIso
+        }
+      })
+
+    // Retain prior safars from other workstations/drives not present in this local scan
+    for (const [sName, prevSafar] of priorSafarsMap.entries()) {
+      if (!scannedSafarNames.has(sName) && !priorDeletedSafars.has(sName.trim().toLowerCase())) {
+        cleanSafars.push(prevSafar)
+      }
+    }
+
+    const cleanTasks = tasks
+      .filter((t: any) => {
+        const sLower = String(t.safarName || '').trim().toLowerCase()
+        const taskKey = `${sLower}::${String(t.dateFolder || '').trim().toLowerCase()}`
+        return t.safarName && t.dateFolder && !priorDeletedSafars.has(sLower) && !priorDeletedTasks.has(taskKey)
+      })
+      .map((t: any) => {
+        const id = `${t.safarName}_${t.dateFolder}`.replace(/[^\w-]/g, '_')
+        const altId = `${t.safarName}::${t.dateFolder}`
+        const prev = priorTasksMap.get(id) || priorTasksMap.get(altId)
+        const overrideKey = `${t.safarName}::${t.dateFolder}`
+        const ov = priorOverrides[overrideKey]
+        const resolvedStage = ov?.stage || ov?.status || prev?.stage || t.status || 'editing_pending'
+        const resolvedPhotoStage = ov?.photoStage || prev?.photoStage || t.photoStage || undefined
+
+        return {
+          ...(prev || {}),
+          id,
+          safarName: t.safarName,
+          dateFolder: t.dateFolder,
+          hijriDate: t.hijriDate || prev?.hijriDate || '',
+          stage: resolvedStage,
+          dueDate: ov?.dueDate || prev?.dueDate || t.dueDate || '',
+          editorName: ov?.editorName || prev?.editorName || t.editorName || '',
+          photoStage: resolvedPhotoStage,
+          photoEditorName: ov?.photoEditorName || prev?.photoEditorName || t.photoEditorName || undefined,
+          photoUploaded: Boolean(prev?.photoUploaded || t.photoUploaded || resolvedPhotoStage === 'uploaded'),
+          renderDuration: typeof t.renderDuration === 'number' ? t.renderDuration : prev?.renderDuration,
+          renderVideoCount: typeof t.renderVideoCount === 'number' ? t.renderVideoCount : prev?.renderVideoCount,
+          renderSizeBytes: typeof t.renderSizeBytes === 'number' ? t.renderSizeBytes : prev?.renderSizeBytes,
+          prprojModifiedAt: typeof t.prprojModifiedAt === 'number' ? t.prprojModifiedAt : prev?.prprojModifiedAt,
+          renderedAt: typeof t.renderedAt === 'number' ? t.renderedAt : prev?.renderedAt,
+          updatedAt: nowIso
+        }
+      })
+
+    // Retain prior tasks from other safars not present in this local scan
+    for (const [, prevTask] of priorTasksMap.entries()) {
+      const sName = String(prevTask?.safarName || '').trim()
+      const dFolder = String(prevTask?.dateFolder || '').trim()
+      if (!sName || !dFolder) continue
+      if (!scannedSafarNames.has(sName)) {
+        const sLower = sName.toLowerCase()
+        const taskKey = `${sLower}::${dFolder.toLowerCase()}`
+        if (!priorDeletedSafars.has(sLower) && !priorDeletedTasks.has(taskKey)) {
+          cleanTasks.push(prevTask)
+        }
+      }
+    }
+
+    if (cleanTasks.length === 0 && cleanSafars.length === 0) {
+      console.warn('[StatsSyncDaemon] Merged snapshot is empty; skipping cloud upsert.')
+      return false
+    }
 
     const payload = {
       tasks: cleanTasks,
       folders: Array.from(new Set(cleanTasks.map((t) => t.dateFolder))),
       safars: cleanSafars,
-      updatedAt: new Date().toISOString(),
+      stageOverrides: priorOverrides,
+      deletedSafars: Array.from(priorDeletedSafars),
+      deletedTasks: Array.from(priorDeletedTasks),
+      activeSafar: priorActiveSafar || cleanSafars.find((s) => !s.isArchived)?.safarName || null,
+      updatedAt: nowIso,
       source: 'onetap-desktop'
     }
 

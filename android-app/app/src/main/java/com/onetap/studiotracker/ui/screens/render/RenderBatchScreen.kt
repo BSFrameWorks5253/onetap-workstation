@@ -86,6 +86,7 @@ fun RenderBatchScreen(modifier: Modifier = Modifier) {
     val renderState by repo.remoteRenderState.collectAsState()
     val lastHeartbeatAt by repo.lastDesktopHeartbeatAt.collectAsState()
     val renderLogs by repo.renderLogs.collectAsState()
+    val isWifiSyncActive by repo.isWifiSyncActive.collectAsState()
 
     val isPcOnline = (System.currentTimeMillis() - lastHeartbeatAt) < 45_000L
 
@@ -96,7 +97,12 @@ fun RenderBatchScreen(modifier: Modifier = Modifier) {
     }
     var selectedSafarId by remember(activeCampaign?.id) { mutableStateOf(activeCampaign?.id) }
     val displayCampaign = campaigns.firstOrNull { it.id == selectedSafarId } ?: activeCampaign
-    val tasks = displayCampaign?.tasks ?: emptyList()
+    val allTasks = displayCampaign?.tasks ?: emptyList()
+    // Only show folders that contain a DVD subfolder / DVD files for rendering
+    val dvdTasks = remember(allTasks) {
+        allTasks.filter { it.hasDvd || it.dvdVideoCount > 0 || it.dvdVideos.isNotEmpty() }
+    }
+    var expandedDvdTaskId by remember { mutableStateOf<String?>(null) }
 
     var selectedFolders by remember(displayCampaign?.id) { mutableStateOf<Set<String>>(emptySet()) }
     var delayMinutes by remember { mutableIntStateOf(0) }
@@ -119,8 +125,8 @@ fun RenderBatchScreen(modifier: Modifier = Modifier) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isPcOnline) EmeraldSoft else LightSurface)
-                            .border(1.dp, if (isPcOnline) EmeraldSuccess.copy(alpha = 0.4f) else LightBorder, RoundedCornerShape(14.dp))
+                            .background(if (isPcOnline || isWifiSyncActive) EmeraldSoft else LightSurface)
+                            .border(1.dp, if (isPcOnline || isWifiSyncActive) EmeraldSuccess.copy(alpha = 0.4f) else LightBorder, RoundedCornerShape(14.dp))
                             .liquidBouncyClick(pressScale = 0.93f) {
                                 repo.pingDesktopWorkstation()
                                 Toast.makeText(context, "Pinging Studio PC…", Toast.LENGTH_SHORT).show()
@@ -128,9 +134,18 @@ fun RenderBatchScreen(modifier: Modifier = Modifier) {
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(if (isPcOnline) EmeraldSuccess else AmberDark))
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(if (isPcOnline || isWifiSyncActive) EmeraldSuccess else AmberDark))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isPcOnline) "PC Online" else "PC Offline", color = if (isPcOnline) EmeraldDark else AmberDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                isWifiSyncActive -> "WiFi-Sync LAN"
+                                isPcOnline -> "PC Online"
+                                else -> "PC Offline"
+                            },
+                            color = if (isPcOnline || isWifiSyncActive) EmeraldDark else AmberDark,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -282,37 +297,104 @@ fun RenderBatchScreen(modifier: Modifier = Modifier) {
             }
 
             item {
+                val selectedDvdFilesCount = dvdTasks.filter { it.title in selectedFolders }.sumOf { it.dvdVideoCount.coerceAtLeast(if (it.dvdVideos.isNotEmpty()) it.dvdVideos.size else 0) }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Select Folders (${selectedFolders.size}/${tasks.size})", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Column {
+                        Text("DVD Folders (${selectedFolders.size}/${dvdTasks.size})", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (selectedFolders.isNotEmpty()) "Selected breakdown: ${selectedFolders.size} DVD folder(s) • $selectedDvdFilesCount DVD file(s)" else "Only folders containing DVD files are shown",
+                            color = TextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Pending", color = IndigoPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { selectedFolders = tasks.filter { !it.isVideoDelivered }.map { it.title }.toSet() }.padding(4.dp))
-                        Text("All", color = IndigoPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { selectedFolders = tasks.map { it.title }.toSet() }.padding(4.dp))
+                        Text("Pending", color = IndigoPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { selectedFolders = dvdTasks.filter { !it.isVideoDelivered }.map { it.title }.toSet() }.padding(4.dp))
+                        Text("All", color = IndigoPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { selectedFolders = dvdTasks.map { it.title }.toSet() }.padding(4.dp))
                         Text("Clear", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { selectedFolders = emptySet() }.padding(4.dp))
                     }
                 }
             }
 
-            items(tasks, key = { it.id }) { task ->
+            if (dvdTasks.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlassCard(14.dp)
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = "No folders with a DVD subfolder were found in ${displayCampaign?.name ?: "this Safar"}. Only folders containing DVD files can be rendered.",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            items(dvdTasks, key = { it.id }) { task ->
                 val isSel = task.title in selectedFolders
-                Row(
+                val dvdCount = task.dvdVideoCount.coerceAtLeast(task.dvdVideos.size)
+                val isExpanded = expandedDvdTaskId == task.id
+                Column(
                     modifier = Modifier.fillMaxWidth()
                         .liquidGlassCard(12.dp, if (isSel) IndigoPrimary else LightBorder)
                         .liquidBouncyClick(pressScale = 0.97f) {
                             selectedFolders = if (isSel) selectedFolders - task.title else selectedFolders + task.title
                         }
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(if (isSel) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, contentDescription = null, tint = if (isSel) IndigoPrimary else TextMuted, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(task.displayTitle, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Editor: ${task.effectiveVideoEditor}", color = TextSecondary, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(if (isSel) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank, contentDescription = null, tint = if (isSel) IndigoPrimary else TextMuted, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(task.displayTitle, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "DVD: $dvdCount file(s) • Editor: ${task.effectiveVideoEditor}",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (task.dvdVideos.isNotEmpty()) {
+                                Text(
+                                    text = if (isExpanded) "Hide DVD" else "Breakdown",
+                                    color = IndigoPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(IndigoPrimary.copy(alpha = 0.1f))
+                                        .clickable { expandedDvdTaskId = if (isExpanded) null else task.id }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            StageChip(stage = task.stage)
                         }
                     }
-                    StageChip(stage = task.stage)
+
+                    if (isExpanded && task.dvdVideos.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LightSurfaceSubtle)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text("DVD Files to Render (${task.dvdVideos.size}):", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            task.dvdVideos.forEachIndexed { idx, fileName ->
+                                Text("${idx + 1}. $fileName", color = TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
                 }
             }
         }

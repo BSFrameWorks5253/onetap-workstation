@@ -2,7 +2,7 @@ import http from 'http'
 import os from 'os'
 import crypto from 'crypto'
 import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
-import { desktopCapturer, ipcMain, screen } from 'electron'
+import { BrowserWindow, desktopCapturer, ipcMain, screen } from 'electron'
 import type { Duplex } from 'stream'
 
 export interface RemoteControlInfo {
@@ -16,9 +16,11 @@ const SESSION_TOKEN = crypto.randomBytes(8).toString('hex')
 
 let activePort = DEFAULT_PORT
 let httpServer: http.Server | null = null
-let streamTimer: ReturnType<typeof setInterval> | null = null
+let streamTimer: ReturnType<typeof setTimeout> | null = null
 let isCapturing = false
 let psWorker: ChildProcessWithoutNullStreams | null = null
+let cachedWifiSnapshot: any = null
+const mainScheduledRenders = new Map<string, ReturnType<typeof setTimeout>>()
 
 interface WsClient {
   socket: Duplex
@@ -229,41 +231,53 @@ function handleRemoteCommand(client: WsClient, msg: any) {
   }
 }
 
+async function captureAndBroadcastFrame() {
+  if (isCapturing) return
+  const targets = Array.from(clients).filter((c) => c.streaming && !c.socket.destroyed)
+  if (targets.length === 0) return
+  isCapturing = true
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 960, height: 540 }
+    })
+    const primary = sources[0]
+    if (primary && !primary.thumbnail.isEmpty()) {
+      const jpg = primary.thumbnail.toJPEG(58)
+      for (const c of targets) {
+        sendWsFrame(c.socket, 0x2, jpg)
+      }
+    }
+  } catch {} finally {
+    isCapturing = false
+  }
+}
+
+function scheduleNextFrame() {
+  if (streamTimer) {
+    clearTimeout(streamTimer)
+    streamTimer = null
+  }
+  const anyStreaming = Array.from(clients).some((c) => c.streaming && !c.socket.destroyed)
+  if (!anyStreaming) return
+  streamTimer = setTimeout(async () => {
+    await captureAndBroadcastFrame()
+    scheduleNextFrame()
+  }, 260)
+}
+
 function updateStreamLoop() {
   const anyStreaming = Array.from(clients).some((c) => c.streaming && !c.socket.destroyed)
   if (!anyStreaming) {
     if (streamTimer) {
-      clearInterval(streamTimer)
+      clearTimeout(streamTimer)
       streamTimer = null
     }
     return
   }
-  if (streamTimer) return
-
-  streamTimer = setInterval(async () => {
-    if (isCapturing) return
-    const targets = Array.from(clients).filter((c) => c.streaming && !c.socket.destroyed)
-    if (targets.length === 0) {
-      updateStreamLoop()
-      return
-    }
-    isCapturing = true
-    try {
-      const sources = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: { width: 1280, height: 720 }
-      })
-      const primary = sources[0]
-      if (primary && !primary.thumbnail.isEmpty()) {
-        const jpg = primary.thumbnail.toJPEG(62)
-        for (const c of targets) {
-          sendWsFrame(c.socket, 0x2, jpg)
-        }
-      }
-    } catch {} finally {
-      isCapturing = false
-    }
-  }, 100)
+  if (!streamTimer) {
+    void captureAndBroadcastFrame().then(() => scheduleNextFrame())
+  }
 }
 
 function attachWsClient(socket: Duplex) {
@@ -337,13 +351,171 @@ function attachWsClient(socket: Duplex) {
   socket.on('error', cleanup)
 }
 
+export function setCachedWifiSnapshot(snap: any) {
+  if (snap && typeof snap === 'object') {
+    cachedWifiSnapshot = snap
+  }
+}
+
+function broadcastToRenderer(channel: string, data: any) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(channel, data)
+    }
+  }
+}
+
 export function initRemoteControlServer() {
   ipcMain.handle('remoteControl:getInfo', () => getRemoteControlInfo())
+  ipcMain.handle('wifiSync:setSnapshot', (_e, snap: any) => {
+    setCachedWifiSnapshot(snap)
+    return true
+  })
 
   if (httpServer) return
-  httpServer = http.createServer((_req, res) => {
+  httpServer = http.createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*')
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+    if (req.method === 'OPTIONS') {
+      res.writeHead(200)
+      res.end()
+      return
+    }
+
+    const url = new URL(req.url || '/', `http://localhost:${activePort}`)
+    const authHeader = String(req.headers['authorization'] || '').replace(/^Bearer\s+/i, '').trim()
+    const token = url.searchParams.get('token') || authHeader
+
+    if (url.pathname.startsWith('/api/wifi-sync/')) {
+      if (token !== SESSION_TOKEN) {
+        res.writeHead(401, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }))
+        return
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/wifi-sync/snapshot') {
+        if (cachedWifiSnapshot) {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: true, source: 'wifi-sync', snapshot: cachedWifiSnapshot }))
+          return
+        }
+        try {
+          const { getLatestTrackerData } = require('../ipc/taskTracker.ipc')
+          const data = getLatestTrackerData()
+          const tasks = (data?.tasks || []).map((t: any) => ({
+            id: `${t.safarName}::${t.dateFolder}`,
+            safarName: t.safarName,
+            dateFolder: t.dateFolder,
+            stage: t.status || 'editing_pending',
+            hasDvd: Boolean(t.metadata?.hasDvd),
+            dvdVideoCount: Number(t.metadata?.dvdVideoCount || 0),
+            dvdVideos: Array.isArray(t.metadata?.dvdVideos) ? t.metadata.dvdVideos : [],
+            renderVideoCount: t.renderVideoCount,
+            renderSizeBytes: t.renderSizeBytes,
+            prprojModifiedAt: t.prprojModifiedAt,
+            renderedAt: t.renderedAt,
+            updatedAt: new Date().toISOString()
+          }))
+          const safars = (data?.safars || []).map((s: any) => ({
+            safarName: s.safarName || s.name,
+            safarYear: s.safarYear || s.year,
+            totalDays: s.totalDays || 0,
+            isArchived: Boolean(s.isArchived),
+            isDone: Boolean(s.isSafarDone || s.isDone),
+            updatedAt: new Date().toISOString()
+          }))
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({
+            ok: true,
+            source: 'wifi-sync',
+            snapshot: {
+              tasks,
+              folders: Array.from(new Set(tasks.map((t: any) => t.dateFolder))),
+              safars,
+              updatedAt: new Date().toISOString(),
+              source: 'wifi-sync-lan'
+            }
+          }))
+        } catch {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: true, source: 'wifi-sync', snapshot: null }))
+        }
+        return
+      }
+
+      if (req.method === 'POST' && (url.pathname === '/api/wifi-sync/snapshot' || url.pathname === '/api/wifi-sync/render')) {
+        let bodyStr = ''
+        req.on('data', chunk => {
+          bodyStr += chunk
+          if (bodyStr.length > 5 * 1024 * 1024) req.destroy()
+        })
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(bodyStr || '{}')
+            if (url.pathname === '/api/wifi-sync/snapshot') {
+              const snap = parsed?.snapshot || parsed
+              if (snap && typeof snap === 'object') {
+                cachedWifiSnapshot = snap
+                broadcastToRenderer('wifi-sync:snapshot-updated', snap)
+              }
+              res.writeHead(200, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ ok: true, source: 'wifi-sync' }))
+              return
+            }
+
+            // /api/wifi-sync/render: schedule in main process so exact timing is guaranteed even if minimized
+            const jobId = String(parsed.jobId || parsed.itemId || `mob_${Date.now()}`)
+            const action = String(parsed.action || 'start_batch')
+            if (action === 'cancel_schedule') {
+              const t = mainScheduledRenders.get(jobId)
+              if (t) {
+                clearTimeout(t)
+                mainScheduledRenders.delete(jobId)
+              }
+              broadcastToRenderer('wifi-sync:render-command', { ...parsed, jobId, action: 'cancel_schedule' })
+              res.writeHead(200, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ ok: true, jobId, status: 'cancelled' }))
+              return
+            }
+
+            let delayMs = Number(parsed.delayMinutes || 0) * 60_000
+            if (parsed.scheduledFor) {
+              const targetTs = Date.parse(String(parsed.scheduledFor))
+              if (Number.isFinite(targetTs)) {
+                delayMs = Math.max(0, targetTs - Date.now())
+              }
+            }
+
+            if (delayMs > 0 && action === 'schedule_batch') {
+              const existing = mainScheduledRenders.get(jobId)
+              if (existing) clearTimeout(existing)
+              // Notify renderer of scheduled status immediately
+              broadcastToRenderer('wifi-sync:render-command', { ...parsed, jobId, action: 'notify_scheduled' })
+              const timer = setTimeout(() => {
+                mainScheduledRenders.delete(jobId)
+                broadcastToRenderer('wifi-sync:render-command', { ...parsed, jobId, action: 'start_batch', delayMinutes: 0 })
+              }, delayMs)
+              mainScheduledRenders.set(jobId, timer)
+              res.writeHead(200, { 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ ok: true, jobId, status: 'scheduled', delayMs }))
+              return
+            }
+
+            broadcastToRenderer('wifi-sync:render-command', { ...parsed, jobId, action: 'start_batch', delayMinutes: 0 })
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: true, jobId, status: 'running' }))
+          } catch (e: any) {
+            res.writeHead(400, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'Invalid JSON' }))
+          }
+        })
+        return
+      }
+    }
+
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ service: 'OneTap Remote Control', port: activePort }))
+    res.end(JSON.stringify({ service: 'OneTap Remote Control & WiFi-Sync', port: activePort }))
   })
 
   httpServer.on('upgrade', (req, socket) => {
@@ -394,9 +566,13 @@ export function initRemoteControlServer() {
 
 export function stopRemoteControlServer() {
   if (streamTimer) {
-    clearInterval(streamTimer)
+    clearTimeout(streamTimer)
     streamTimer = null
   }
+  for (const [, t] of mainScheduledRenders.entries()) {
+    clearTimeout(t)
+  }
+  mainScheduledRenders.clear()
   for (const c of clients) {
     try { c.socket.destroy() } catch {}
   }

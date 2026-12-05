@@ -64,6 +64,9 @@ data class RemoteTaskItem(
     val renderSizeBytes: Long? = null,
     val prprojModifiedAt: Long? = null,
     val renderedAt: Long? = null,
+    val hasDvd: Boolean = false,
+    val dvdVideoCount: Int = 0,
+    val dvdVideos: List<String> = emptyList(),
     val stageTimestamps: Map<String, Long> = emptyMap()
 )
 

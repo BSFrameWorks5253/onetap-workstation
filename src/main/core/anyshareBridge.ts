@@ -85,9 +85,9 @@ export function initAnyShareBridge(window: BrowserWindow | null) {
   mainWindowRef = window;
   console.log('[AnyShare Bridge] One Tap Node initialized. Listening for mobile render commands...');
 
-  // Start background command polling loop (every 10s)
+  // Start background command polling loop (every 30s to prevent unnecessary disk/CPU wakeups)
   if (activePollingTimer) clearInterval(activePollingTimer);
-  activePollingTimer = setInterval(pollPendingMobileCommands, 10000);
+  activePollingTimer = setInterval(pollPendingMobileCommands, 30000);
 
   // Start embedded local HTTP Bridge server on port 5253 for direct web/mobile connection
   startLocalBridgeServer();

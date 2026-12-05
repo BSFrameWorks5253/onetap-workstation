@@ -222,9 +222,20 @@ contextBridge.exposeInMainWorld('api', {
     }
   },
 
-  // Remote Control LAN Server
+  // Remote Control & WiFi-Sync LAN Server
   remoteControl: {
-    getInfo: () => ipcRenderer.invoke('remoteControl:getInfo')
+    getInfo: () => ipcRenderer.invoke('remoteControl:getInfo'),
+    setWifiSnapshot: (snap: unknown) => ipcRenderer.invoke('wifiSync:setSnapshot', snap),
+    onWifiRenderCommand: (cb: (cmd: any) => void) => {
+      const sub = (_e: any, cmd: any): void => cb(cmd)
+      ipcRenderer.on('wifi-sync:render-command', sub)
+      return () => ipcRenderer.removeListener('wifi-sync:render-command', sub)
+    },
+    onWifiSnapshotUpdated: (cb: (snap: any) => void) => {
+      const sub = (_e: any, snap: any): void => cb(snap)
+      ipcRenderer.on('wifi-sync:snapshot-updated', sub)
+      return () => ipcRenderer.removeListener('wifi-sync:snapshot-updated', sub)
+    }
   },
 
   // System

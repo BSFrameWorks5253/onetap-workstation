@@ -123,7 +123,9 @@ fun LaptopRemoteScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(lanIps, remotePort, remoteToken) {
-        if (connState == RemoteConnState.DISCONNECTED && lanIps.isNotEmpty() && remoteToken.isNotBlank()) {
+        if ((connState == RemoteConnState.DISCONNECTED || connState == RemoteConnState.ERROR) &&
+            lanIps.isNotEmpty() && remoteToken.isNotBlank()
+        ) {
             remote.connect(lanIps, remotePort, remoteToken)
         }
     }

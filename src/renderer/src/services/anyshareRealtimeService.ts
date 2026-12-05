@@ -238,6 +238,9 @@ class AnyShareRealtimeService {
         renderSizeBytes: typeof task.renderSizeBytes === 'number' ? task.renderSizeBytes : (previous as any)?.renderSizeBytes,
         prprojModifiedAt: typeof task.prprojModifiedAt === 'number' ? task.prprojModifiedAt : (previous as any)?.prprojModifiedAt,
         renderedAt: typeof task.renderedAt === 'number' ? task.renderedAt : (previous as any)?.renderedAt,
+        hasDvd: typeof task.metadata?.hasDvd === 'boolean' ? task.metadata.hasDvd : Boolean((previous as any)?.hasDvd),
+        dvdVideoCount: typeof task.metadata?.dvdVideoCount === 'number' ? task.metadata.dvdVideoCount : Number((previous as any)?.dvdVideoCount || 0),
+        dvdVideos: Array.isArray(task.metadata?.dvdVideos) ? task.metadata.dvdVideos : (Array.isArray((previous as any)?.dvdVideos) ? (previous as any).dvdVideos : []),
         updatedAt: now,
         order: index
       };
@@ -315,6 +318,10 @@ class AnyShareRealtimeService {
       deletedTasks: Array.from(priorDeletedTasks),
       source: 'onetap-desktop'
     };
+
+    try {
+      (window as any).api?.remoteControl?.setWifiSnapshot?.(snapshot);
+    } catch {}
 
     try {
       const { error } = await supabaseNexus.from('safar_tracker_snapshots').upsert({ id: 'primary', snapshot, updated_at: now });
@@ -459,7 +466,7 @@ class AnyShareRealtimeService {
           this.syncWorkstationItems();
         })
         .on('broadcast', { event: 'ping_workstation' }, () => {
-          this.sendHeartbeat();
+          void this.sendHeartbeat();
         })
         .on('broadcast', { event: 'safar_mark_done' }, async (res: any) => {
           const payload = res?.payload;
@@ -897,15 +904,36 @@ class AnyShareRealtimeService {
     }).catch((err) => console.warn('Sync items error:', err));
   }
 
+  private wifiRenderUnsub: (() => void) | null = null;
+
   private startHeartbeatLoop() {
     if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
+    void this.sendHeartbeat();
     this.heartbeatInterval = setInterval(() => {
-      this.sendHeartbeat();
-    }, 15000); // Pulse heartbeat every 15s
+      void this.sendHeartbeat();
+    }, 20000); // Pulse heartbeat every 20s
+
+    if (!this.wifiRenderUnsub && (window as any).api?.remoteControl?.onWifiRenderCommand) {
+      this.wifiRenderUnsub = (window as any).api.remoteControl.onWifiRenderCommand((cmd: any) => {
+        if (cmd) void this.executeRenderJob(cmd);
+      });
+    }
   }
 
-  public sendHeartbeat() {
+  public async sendHeartbeat() {
     if (!this.channel || !this.isConnected) return;
+
+    let lanIps: string[] = [];
+    let remotePort = 45253;
+    let remoteToken = '';
+    try {
+      const info = await (window as any).api?.remoteControl?.getInfo?.();
+      if (info) {
+        if (Array.isArray(info.lanIps)) lanIps = info.lanIps;
+        if (info.port) remotePort = Number(info.port);
+        if (info.token) remoteToken = String(info.token);
+      }
+    } catch {}
 
     this.channel.send({
       type: 'broadcast',
@@ -916,6 +944,9 @@ class AnyShareRealtimeService {
         gpu: 'NVIDIA RTX 4090 (24GB VRAM)',
         storageFreeGB: 482.4,
         bridgePort: 5253,
+        lanIps,
+        remotePort,
+        remoteToken,
         status: 'online',
         timestamp: new Date().toISOString()
       }
@@ -943,9 +974,8 @@ class AnyShareRealtimeService {
       return;
     }
 
-    const delayMinutes = Number(cmd.delayMinutes || 0);
-    if (delayMinutes > 0 && action === 'schedule_batch') {
-      const runAt = new Date(Date.now() + delayMinutes * 60_000).toISOString();
+    if (action === 'notify_scheduled') {
+      const runAt = cmd.scheduledFor || new Date(Date.now() + Number(cmd.delayMinutes || 0) * 60_000).toISOString();
       this.channel.send({
         type: 'broadcast',
         event: 'render_telemetry',
@@ -956,14 +986,39 @@ class AnyShareRealtimeService {
           percent: 0,
           status: 'scheduled',
           scheduledFor: runAt,
-          stage: `Scheduled to start in ${delayMinutes} min(s)`
+          stage: `Scheduled for ${new Date(runAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+        }
+      }).catch(() => {});
+      return;
+    }
+
+    let delayMs = Number(cmd.delayMinutes || 0) * 60_000;
+    if (cmd.scheduledFor) {
+      const targetTs = Date.parse(String(cmd.scheduledFor));
+      if (Number.isFinite(targetTs)) {
+        delayMs = Math.max(0, targetTs - Date.now());
+      }
+    }
+    if (delayMs > 0 && action === 'schedule_batch') {
+      const runAt = cmd.scheduledFor || new Date(Date.now() + delayMs).toISOString();
+      this.channel.send({
+        type: 'broadcast',
+        event: 'render_telemetry',
+        payload: {
+          jobId,
+          safarName: cmd.safarName || '',
+          dateFolders: cmd.dateFolders || [],
+          percent: 0,
+          status: 'scheduled',
+          scheduledFor: runAt,
+          stage: `Scheduled for ${new Date(runAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
         }
       }).catch(() => {});
 
       const timer = setTimeout(() => {
         this.scheduledRenderTimers.delete(jobId);
-        void this.executeRenderJob({ ...cmd, action: 'start_batch', delayMinutes: 0, jobId });
-      }, delayMinutes * 60_000);
+        void this.executeRenderJob({ ...cmd, action: 'start_batch', delayMinutes: 0, scheduledFor: '', jobId });
+      }, delayMs);
       this.scheduledRenderTimers.set(jobId, timer);
       return;
     }
@@ -1040,8 +1095,11 @@ class AnyShareRealtimeService {
                 return rfl && (normLoose.includes(rfl) || rfl.includes(normLoose));
               });
             if (isMatch) {
+              // Strictly render only folders that contain a DVD subfolder (or DVD videos)
+              const hasDvdMeta = t.metadata?.hasDvd !== false;
+              if (t.metadata?.hasDvd === false) continue;
               const folderPath = t.workingPath || t.finalPath || t.uploadPath;
-              if (folderPath && !batchSources.includes(folderPath)) {
+              if (folderPath && hasDvdMeta && !batchSources.includes(folderPath)) {
                 batchSources.push(folderPath);
               }
               if (!resolvedOutputFolder && (t.finalPath || t.uploadPath)) {

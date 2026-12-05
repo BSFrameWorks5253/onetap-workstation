@@ -102,6 +102,9 @@ class SafarRepository private constructor(private val appContext: Context?) {
     private val _desktopRemoteToken = MutableStateFlow("")
     val desktopRemoteToken: StateFlow<String> = _desktopRemoteToken.asStateFlow()
 
+    private val _isWifiSyncActive = MutableStateFlow(false)
+    val isWifiSyncActive: StateFlow<Boolean> = _isWifiSyncActive.asStateFlow()
+
     private val _renderLogs = MutableStateFlow<List<String>>(emptyList())
     val renderLogs: StateFlow<List<String>> = _renderLogs.asStateFlow()
 
@@ -234,6 +237,28 @@ class SafarRepository private constructor(private val appContext: Context?) {
         }
         if (!silent) _syncState.value = _syncState.value.copy(status = SyncStatus.SYNCING)
         val startTime = System.currentTimeMillis()
+
+        // Prefer direct LAN WiFi-Sync when on the same Wi-Fi to avoid overloading Supabase DB
+        val lanIps = _desktopLanIps.value
+        val remoteToken = _desktopRemoteToken.value
+        if (lanIps.isNotEmpty() && remoteToken.isNotBlank()) {
+            val wifiRes = supabaseClient.fetchWifiSnapshot(lanIps, _desktopRemotePort.value, remoteToken)
+            if (wifiRes.isSuccess) {
+                val latency = System.currentTimeMillis() - startTime
+                _isWifiSyncActive.value = true
+                wifiRes.getOrNull()?.let { applyCloudSnapshot(it, persistCache = true) }
+                _isInitialLoading.value = false
+                _syncState.value = _syncState.value.copy(
+                    status = SyncStatus.REALTIME_LIVE,
+                    lastSyncedAt = System.currentTimeMillis(),
+                    latencyMs = latency,
+                    syncNotice = "WiFi-Sync Live (LAN • 0 DB • ${latency}ms)"
+                )
+                return true
+            }
+        }
+        _isWifiSyncActive.value = false
+
         val result = supabaseClient.fetchLatestSnapshot()
         val latency = System.currentTimeMillis() - startTime
 
@@ -283,6 +308,15 @@ class SafarRepository private constructor(private val appContext: Context?) {
 
     private fun applyCloudSnapshot(payload: RemoteSnapshotPayload, persistCache: Boolean) {
         try {
+            // Never let an empty cloud snapshot (e.g. from an unmounted desktop drive)
+            // wipe out a non-empty local cache unless safars were explicitly deleted.
+            if (payload.tasks.isEmpty() && payload.safars.isEmpty() && payload.deletedSafars.isEmpty() &&
+                (latestRawSnapshot.tasks.isNotEmpty() || latestRawSnapshot.safars.isNotEmpty())
+            ) {
+                Log.w("SafarRepository", "Ignoring empty cloud snapshot; retaining cached Safars")
+                return
+            }
+
             latestRawSnapshot = payload
             if (persistCache) localStore?.saveSnapshot(payload)
 
@@ -342,6 +376,9 @@ class SafarRepository private constructor(private val appContext: Context?) {
                         renderSizeBytes = item.renderSizeBytes,
                         prprojModifiedAt = item.prprojModifiedAt,
                         renderedAt = item.renderedAt,
+                        hasDvd = item.hasDvd,
+                        dvdVideoCount = item.dvdVideoCount,
+                        dvdVideos = item.dvdVideos,
                         stageTimestamps = mergeStageTimestamps(item.stageTimestamps, ov),
                         updatedAtIso = item.updatedAt.orEmpty()
                     )
@@ -523,6 +560,22 @@ class SafarRepository private constructor(private val appContext: Context?) {
     }
 
     private suspend fun pushSnapshotToCloudSync(payload: RemoteSnapshotPayload): Boolean {
+        val lanIps = _desktopLanIps.value
+        val remoteToken = _desktopRemoteToken.value
+        if (lanIps.isNotEmpty() && remoteToken.isNotBlank()) {
+            if (supabaseClient.pushWifiSnapshot(lanIps, _desktopRemotePort.value, remoteToken, payload).isSuccess) {
+                _isWifiSyncActive.value = true
+                localStore?.setPendingPush(false)
+                _syncState.value = _syncState.value.copy(
+                    lastSyncedAt = System.currentTimeMillis(),
+                    pendingMutationsCount = 0,
+                    syncNotice = "WiFi-Sync Live (LAN • 0 DB)"
+                )
+                return true
+            }
+        }
+        _isWifiSyncActive.value = false
+
         return if (supabaseClient.pushSnapshot(payload).isSuccess) {
             localStore?.setPendingPush(false)
             realtimeClient.sendBroadcast(
@@ -628,6 +681,32 @@ class SafarRepository private constructor(private val appContext: Context?) {
                 if (t.id == taskId) {
                     recordAudit(c.name, t.title, "Editor Assigned", t.effectiveVideoEditor, clean.ifBlank { "Murtaza" })
                     t.copy(videoEditor = clean.ifBlank { null }, updatedAt = System.currentTimeMillis())
+                } else t
+            })
+        }
+        pushLocalStateToCloud()
+    }
+
+    fun updateTaskPhotoEditor(taskId: String, editorName: String) {
+        val clean = editorName.trim()
+        _campaigns.value = _campaigns.value.map { c ->
+            c.copy(tasks = c.tasks.map { t ->
+                if (t.id == taskId) {
+                    recordAudit(c.name, t.title, "Photo Editor Assigned", t.effectivePhotoEditor, clean.ifBlank { "Muffadal Peti" })
+                    t.copy(photoEditorName = clean.ifBlank { null }, updatedAt = System.currentTimeMillis())
+                } else t
+            })
+        }
+        pushLocalStateToCloud()
+    }
+
+    fun updateTaskNotes(taskId: String, notes: String) {
+        val clean = notes.trim()
+        _campaigns.value = _campaigns.value.map { c ->
+            c.copy(tasks = c.tasks.map { t ->
+                if (t.id == taskId) {
+                    recordAudit(c.name, t.title, "Notes Updated", t.notes.orEmpty(), clean)
+                    t.copy(notes = clean.ifBlank { null }, updatedAt = System.currentTimeMillis())
                 } else t
             })
         }
@@ -760,13 +839,19 @@ class SafarRepository private constructor(private val appContext: Context?) {
         if (safarName.isBlank() || dateFolders.isEmpty()) return
         val jobId = "mob_${System.currentTimeMillis()}"
         val action = if (delayMinutes > 0) "schedule_batch" else "start_batch"
+        val scheduledForIso = if (delayMinutes > 0) {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date(System.currentTimeMillis() + delayMinutes * 60_000L))
+        } else ""
         _remoteRenderState.value = RemoteRenderJobState(
             jobId = jobId,
             safarName = safarName,
             dateFolders = dateFolders,
             percent = if (delayMinutes > 0) 0 else 5,
-            stageText = if (delayMinutes > 0) "Sending schedule ($delayMinutes min) to Desktop…" else "Sending batch render command to Desktop…",
-            status = if (delayMinutes > 0) "scheduled" else "running"
+            stageText = if (delayMinutes > 0) "Scheduled ($delayMinutes min) on Desktop…" else "Sending DVD batch render command to Desktop…",
+            status = if (delayMinutes > 0) "scheduled" else "running",
+            scheduledFor = scheduledForIso
         )
         val payload = JSONObject().apply {
             put("jobId", jobId)
@@ -775,10 +860,23 @@ class SafarRepository private constructor(private val appContext: Context?) {
             put("safarName", safarName)
             put("dateFolders", org.json.JSONArray(dateFolders))
             put("delayMinutes", delayMinutes)
+            if (scheduledForIso.isNotBlank()) put("scheduledFor", scheduledForIso)
             put("addWatermark", addWatermark)
             put("muteOriginal", muteOriginal)
+            put("dvdOnly", true)
         }
-        realtimeClient.sendBroadcast("realtime:anyshare_realtime_nexus", "render_command", payload)
+        val lanIps = _desktopLanIps.value
+        val remoteToken = _desktopRemoteToken.value
+        if (lanIps.isNotEmpty() && remoteToken.isNotBlank()) {
+            repositoryScope.launch {
+                val sentLan = supabaseClient.sendWifiRenderCommand(lanIps, _desktopRemotePort.value, remoteToken, payload).isSuccess
+                if (!sentLan) {
+                    realtimeClient.sendBroadcast("realtime:anyshare_realtime_nexus", "render_command", payload)
+                }
+            }
+        } else {
+            realtimeClient.sendBroadcast("realtime:anyshare_realtime_nexus", "render_command", payload)
+        }
         recordAudit(
             safarName = safarName,
             dateFolder = dateFolders.joinToString(", "),
@@ -794,7 +892,18 @@ class SafarRepository private constructor(private val appContext: Context?) {
             put("jobId", jobId)
             put("action", "cancel_schedule")
         }
-        realtimeClient.sendBroadcast("realtime:anyshare_realtime_nexus", "render_command", payload)
+        val lanIps = _desktopLanIps.value
+        val remoteToken = _desktopRemoteToken.value
+        if (lanIps.isNotEmpty() && remoteToken.isNotBlank()) {
+            repositoryScope.launch {
+                val sentLan = supabaseClient.sendWifiRenderCommand(lanIps, _desktopRemotePort.value, remoteToken, payload).isSuccess
+                if (!sentLan) {
+                    realtimeClient.sendBroadcast("realtime:anyshare_realtime_nexus", "render_command", payload)
+                }
+            }
+        } else {
+            realtimeClient.sendBroadcast("realtime:anyshare_realtime_nexus", "render_command", payload)
+        }
         _remoteRenderState.value = _remoteRenderState.value.copy(status = "cancelled", stageText = "Cancelled")
     }
 
@@ -803,19 +912,19 @@ class SafarRepository private constructor(private val appContext: Context?) {
     }
 
     fun getSentBriefingDates(safarName: String): Set<String> {
-        val prefs = context?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return emptySet()
+        val prefs = appContext?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return emptySet()
         return prefs.getStringSet(safarName.trim().lowercase(), emptySet()) ?: emptySet()
     }
 
     fun markBriefingDatesSent(campaign: SafarCampaign) {
-        val prefs = context?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return
+        val prefs = appContext?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return
         val existing = getSentBriefingDates(campaign.name).toMutableSet()
         campaign.tasks.filter { it.isVideoDelivered }.forEach { existing.add(it.title) }
         prefs.edit().putStringSet(campaign.name.trim().lowercase(), existing).apply()
     }
 
     fun resetBriefingSentDates(safarName: String) {
-        val prefs = context?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return
+        val prefs = appContext?.getSharedPreferences("onetap_briefing_sent", Context.MODE_PRIVATE) ?: return
         prefs.edit().remove(safarName.trim().lowercase()).apply()
     }
 
