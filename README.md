@@ -3,7 +3,7 @@
 <div align="center">
 
 [![Live Demo](https://img.shields.io/badge/%F0%9F%9A%80%20Live%20Interactive%20Workstation%20Demo-Vercel%20Gateway-6366F1?style=for-the-badge&logo=vercel&logoColor=white)](https://onetap-workstation.vercel.app)
-[![Release](https://img.shields.io/badge/Release-v26.12.0-10B981?style=for-the-badge&logo=github&logoColor=white)](https://github.com/BSFrameWorks5253/onetap-workstation/releases)
+[![Release](https://img.shields.io/badge/Release-v26.12.1-10B981?style=for-the-badge&logo=github&logoColor=white)](https://github.com/BSFrameWorks5253/onetap-workstation/releases)
 [![Electron](https://img.shields.io/badge/Electron-31.0.0-475569?style=for-the-badge&logo=electron&logoColor=white)](https://electronjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5.4-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://typescriptlang.org)
 [![React](https://img.shields.io/badge/React-18.3.1-61DAFB?style=for-the-badge&logo=react&logoColor=07090E)](https://react.dev)

@@ -1,5 +1,5 @@
-Version:    26.12.0
-Build Date: 2026-12-02 21:56:40
+Version:    26.12.1
+Build Date: 2026-12-05 19:11:37
 
 === What's New ===
 * Hierarchical Codebase Analysis Engine: Automatically mirrors folder structure in .code-analysis/ with minute details (exports, types, hooks, IPC channels) saving ~888,000+ AI context tokens.
